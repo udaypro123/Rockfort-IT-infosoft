@@ -34,3 +34,4 @@ export function coerceNumber(value) {
     const number = Number(value);
     return Number.isFinite(number) ? number : undefined;
 }
+export { z } from 'zod';

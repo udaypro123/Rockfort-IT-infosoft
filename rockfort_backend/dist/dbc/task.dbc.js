@@ -2,9 +2,9 @@ import mongoose from 'mongoose';
 import { Project } from '../models/project.model.js';
 import { Task } from '../models/task.model.js';
 import { User } from '../models/user.model.js';
-import { Contractor } from '../models/contractor.model.js';
 import { notificationService } from './notification.dbc.js';
 import { socketService } from './socket.dbc.js';
+import { projectIdsContain, visibleProjectIds } from './project-access.dbc.js';
 function scope(actor) {
     if (!actor)
         throw new Error('UNAUTHORIZED');
@@ -24,17 +24,17 @@ async function requireProject(actor, projectId) {
 export class TaskService {
     async listTasks(actor, projectId, options = {}) {
         const filter = scope(actor);
-        if (actor?.role === 'CONTRACTOR') {
-            const contractor = await Contractor.findOne({
-                userId: actor.id,
-                organizationId: actor.organizationId,
-            }).select('assignedProjects');
-            const assignedProjectIds = contractor?.assignedProjects ?? [];
-            filter.projectId = { $in: assignedProjectIds };
+        const projectIds = await visibleProjectIds(actor);
+        if (projectIds !== null)
+            filter.projectId = { $in: projectIds };
+        if (actor?.role === 'CONTRACTOR' || actor?.role === 'SITE_ENGINEER') {
             filter.assignees = actor.id;
         }
         if (projectId) {
             await requireProject(actor, projectId);
+            if (!projectIdsContain(projectIds, projectId)) {
+                throw new Error('PROJECT_NOT_FOUND');
+            }
             filter.projectId = projectId;
         }
         if (options.status)
@@ -71,6 +71,9 @@ export class TaskService {
     }
     async createTask(actor, input) {
         const project = await requireProject(actor, input.projectId);
+        if (!projectIdsContain(await visibleProjectIds(actor), input.projectId)) {
+            throw new Error('PROJECT_NOT_FOUND');
+        }
         if (!actor?.organizationId)
             throw new Error('ORGANIZATION_REQUIRED');
         const assignees = input.assignees ?? [];
@@ -151,6 +154,9 @@ export class TaskService {
         const task = await Task.findOne({ _id: taskId, ...scope(actor) });
         if (!task)
             throw new Error('NOT_FOUND');
+        if (!projectIdsContain(await visibleProjectIds(actor), task.projectId.toString())) {
+            throw new Error('NOT_FOUND');
+        }
         if (expectedUpdatedAt) {
             const expected = new Date(expectedUpdatedAt);
             if (Number.isNaN(expected.getTime())
@@ -158,7 +164,7 @@ export class TaskService {
                 throw new Error('TASK_CONFLICT');
             }
         }
-        if (actor?.role === 'CONTRACTOR') {
+        if (actor?.role === 'CONTRACTOR' || actor?.role === 'SITE_ENGINEER') {
             const isAssignee = task.assignees.some((id) => id.toString() === actor.id);
             if (!isAssignee)
                 throw new Error('FORBIDDEN_TASK');
@@ -197,7 +203,10 @@ export class TaskService {
         const task = await Task.findOne({ _id: taskId, ...scope(actor) });
         if (!task)
             throw new Error('NOT_FOUND');
-        if (actor?.role === 'CONTRACTOR') {
+        if (!projectIdsContain(await visibleProjectIds(actor), task.projectId.toString())) {
+            throw new Error('NOT_FOUND');
+        }
+        if (actor?.role === 'CONTRACTOR' || actor?.role === 'SITE_ENGINEER') {
             const isAssignee = task.assignees.some((id) => id.toString() === actor.id);
             if (!isAssignee)
                 throw new Error('FORBIDDEN_TASK');

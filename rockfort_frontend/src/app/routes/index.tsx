@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Navigate, Route, Routes } from 'react-router-dom'
-import type { CurrentUser, UserRole } from '../../shared/types'
+import type { CurrentUser } from '../../shared/types'
 import AuthPage from '../../features/auth/pages/AuthPage'
 import { getCurrentUser } from '../../services/currentUser'
 import SuperAdminWorkspace from '../../features/dashboard/pages/SuperAdminWorkspace'
@@ -8,15 +8,7 @@ import OrganizationAdminWorkspace from '../../features/dashboard/pages/Organizat
 import ProjectManagerWorkspace from '../../features/dashboard/pages/ProjectManagerWorkspace'
 import SiteEngineerWorkspace from '../../features/dashboard/pages/SiteEngineerWorkspace'
 import ContractorWorkspace from '../../features/dashboard/pages/ContractorWorkspace'
-
-const rolePaths: Record<UserRole, string> = {
-  SUPER_ADMIN: '/modules/super-admin',
-  ORGANIZATION_ADMIN: '/modules/organization-admin',
-  SUB_ORGANIZATION_ADMIN: '/modules/organization-admin',
-  PROJECT_MANAGER: '/modules/project-manager',
-  SITE_ENGINEER: '/modules/site-engineer',
-  CONTRACTOR: '/modules/contractor',
-}
+import { rolePaths } from './rolePaths'
 
 function DashboardRedirect() {
   const [user, setUser] = useState<CurrentUser | null>(null)

@@ -1,59 +1,59 @@
 import dotenv from 'dotenv'
+import { z } from 'zod'
 
 const environment = process.env.NODE_ENV ?? 'development'
 dotenv.config({ path: [`.env.${environment}`, '.env'] })
 
 type NodeEnvironment = 'development' | 'test' | 'production'
 
-function getNodeEnvironment(value: string | undefined): NodeEnvironment {
-  const nodeEnvironment = value ?? 'development'
+const baseSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  PORT: z.coerce.number().int().min(1).max(65535).default(5000),
+  MONGODB_URI: z.string().min(1).default('mongodb://localhost:27017/rockfort'),
+  JWT_SECRET: z.string().min(32).default('development-only-secret-change-me-123456'),
+  JWT_EXPIRES_IN: z.string().default('7d'),
+  CLIENT_URL: z.string().url().default('http://localhost:5173'),
+  UPLOAD_DIRECTORY: z.string().min(1).default('uploads'),
+  SEED_PASSWORD: z.string().min(12).optional(),
+})
+
+const parsed = baseSchema.safeParse({
+  NODE_ENV: process.env.NODE_ENV,
+  PORT: process.env.PORT,
+  MONGODB_URI: process.env.MONGODB_URI,
+  JWT_SECRET: process.env.JWT_SECRET,
+  JWT_EXPIRES_IN: process.env.JWT_EXPIRES_IN,
+  CLIENT_URL: process.env.CLIENT_URL,
+  UPLOAD_DIRECTORY: process.env.UPLOAD_DIRECTORY,
+  SEED_PASSWORD: process.env.SEED_PASSWORD,
+})
+
+if (!parsed.success) {
+  throw new Error(`Invalid environment configuration: ${parsed.error.message}`)
+}
+
+if (parsed.data.NODE_ENV === 'production') {
   if (
-    nodeEnvironment === 'development'
-    || nodeEnvironment === 'test'
-    || nodeEnvironment === 'production'
+    !process.env.JWT_SECRET
+    || process.env.JWT_SECRET === 'development-only-secret-change-me-123456'
   ) {
-    return nodeEnvironment
+    throw new Error('JWT_SECRET must be explicitly configured in production')
   }
-  throw new Error('NODE_ENV must be development, test, or production')
-}
-
-function getPort(value: string | undefined) {
-  if (value === undefined) return 5000
-
-  const port = Number(value)
-  if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    throw new Error('PORT must be a valid port number')
+  if (
+    !process.env.MONGODB_URI
+    || process.env.MONGODB_URI.includes('localhost')
+  ) {
+    throw new Error('MONGODB_URI must be explicitly configured in production')
   }
-  return port
-}
-
-function getClientUrl(value: string | undefined) {
-  const clientUrl = value ?? 'http://localhost:5173'
-  try {
-    new URL(clientUrl)
-  } catch {
-    throw new Error('CLIENT_URL must be a valid URL')
-  }
-  return clientUrl
-}
-
-const jwtSecret = process.env.JWT_SECRET ?? 'development-secret-change-me'
-if (jwtSecret.length < 16) {
-  throw new Error('JWT_SECRET must be at least 16 characters')
-}
-
-const seedPassword = process.env.SEED_PASSWORD
-if (seedPassword !== undefined && seedPassword.length < 12) {
-  throw new Error('SEED_PASSWORD must be at least 12 characters')
 }
 
 export const env = {
-  PORT: getPort(process.env.PORT),
-  NODE_ENV: getNodeEnvironment(process.env.NODE_ENV),
-  MONGODB_URI: process.env.MONGODB_URI ?? 'mongodb://localhost:27017/rockfort',
-  JWT_SECRET: jwtSecret,
-  JWT_EXPIRES_IN: process.env.JWT_EXPIRES_IN ?? '7d',
-  CLIENT_URL: getClientUrl(process.env.CLIENT_URL),
-  UPLOAD_DIRECTORY: process.env.UPLOAD_DIRECTORY ?? 'uploads',
-  SEED_PASSWORD: seedPassword,
+  PORT: parsed.data.PORT,
+  NODE_ENV: parsed.data.NODE_ENV as NodeEnvironment,
+  MONGODB_URI: parsed.data.MONGODB_URI,
+  JWT_SECRET: parsed.data.JWT_SECRET,
+  JWT_EXPIRES_IN: parsed.data.JWT_EXPIRES_IN,
+  CLIENT_URL: parsed.data.CLIENT_URL,
+  UPLOAD_DIRECTORY: parsed.data.UPLOAD_DIRECTORY,
+  SEED_PASSWORD: parsed.data.SEED_PASSWORD,
 }

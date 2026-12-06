@@ -69,6 +69,13 @@ export type DashboardData = {
     overallProgress: number
     budgetUtilization: number
     overBudgetCount: number
+    completedTasks: number
+    assignedTasks: number
+    pendingApprovals: number
+    pendingInvoices: number
+    contractorProgress: number
+    teamMembers: number
+    organizations: number
   }
   projectStatus: Array<{ name: string; value: number }>
   taskStatus: Array<{ name: string; value: number }>

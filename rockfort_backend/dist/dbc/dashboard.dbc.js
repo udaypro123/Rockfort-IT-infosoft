@@ -5,40 +5,66 @@ import { Task } from '../models/task.model.js';
 import { User } from '../models/user.model.js';
 import mongoose from 'mongoose';
 import { Contractor } from '../models/contractor.model.js';
+import { Organization } from '../models/organization.model.js';
+import { visibleProjectIds, projectIdsContain } from './project-access.dbc.js';
 export class DashboardService {
     async getDashboard(actor, projectId) {
+        if (!actor)
+            throw new Error('UNAUTHORIZED');
         const filter = actor?.role === 'SUPER_ADMIN'
             ? {}
             : { organizationId: actor?.organizationId };
         const projectFilter = { ...filter };
         const resourceFilter = { ...filter };
-        let assignedProjectIds = [];
-        if (actor?.role === 'CONTRACTOR') {
-            const contractor = await Contractor.findOne({
-                userId: actor.id,
-                organizationId: actor.organizationId,
-            }).select('assignedProjects');
-            assignedProjectIds = contractor?.assignedProjects ?? [];
+        const taskFilter = { ...resourceFilter };
+        const materialRequestFilter = { ...resourceFilter };
+        const assignedProjectIds = await visibleProjectIds(actor);
+        if (assignedProjectIds !== null) {
             projectFilter._id = { $in: assignedProjectIds };
             resourceFilter.projectId = { $in: assignedProjectIds };
+        }
+        if (actor.role === 'SITE_ENGINEER' || actor.role === 'CONTRACTOR') {
+            taskFilter.assignees = actor.id;
+        }
+        if (actor.role === 'SITE_ENGINEER') {
+            materialRequestFilter.engineerId = actor.id;
         }
         if (projectId) {
             if (!mongoose.isValidObjectId(projectId))
                 throw new Error('NOT_FOUND');
-            if (actor?.role === 'CONTRACTOR'
-                && !assignedProjectIds.some((id) => id.toString() === projectId)) {
+            if (!projectIdsContain(assignedProjectIds, projectId)) {
                 throw new Error('NOT_FOUND');
             }
             projectFilter._id = projectId;
-            resourceFilter.projectId = projectId;
+            if (assignedProjectIds !== null) {
+                resourceFilter.projectId = { $in: assignedProjectIds, $eq: projectId };
+            }
+            else {
+                resourceFilter.projectId = projectId;
+            }
+            taskFilter.projectId = resourceFilter.projectId;
+            materialRequestFilter.projectId = resourceFilter.projectId;
         }
-        const [projects, tasks, contractorCount, materialRequestCount, expenses] = await Promise.all([
+        const contractorFilter = { ...filter };
+        if (assignedProjectIds !== null)
+            contractorFilter.assignedProjects = { $in: assignedProjectIds };
+        if (actor.role === 'CONTRACTOR')
+            contractorFilter.userId = actor.id;
+        const [projects, tasks, contractorRecords, materialRequestCount, expenses, teamMembers, organizations] = await Promise.all([
             Project.find(projectFilter).select('name status budget phases expectedCompletionDate'),
-            Task.find(resourceFilter).select('status deadline'),
-            User.countDocuments({ ...filter, role: 'CONTRACTOR', isActive: true }),
-            MaterialRequest.countDocuments(resourceFilter),
+            Task.find(taskFilter).select('status deadline'),
+            Contractor.find(contractorFilter).select('progress invoices'),
+            MaterialRequest.countDocuments(materialRequestFilter),
             Expense.find(resourceFilter).select('projectId amount'),
+            User.countDocuments({ ...filter, isActive: true }),
+            actor.role === 'SUPER_ADMIN' ? Organization.countDocuments({}) : Promise.resolve(1),
         ]);
+        const contractorCount = contractorRecords.length;
+        const pendingInvoices = contractorRecords.reduce((total, contractor) => total + contractor.invoices.filter((invoice) => invoice.status === 'SUBMITTED').length, 0);
+        const progressEntries = contractorRecords.flatMap((contractor) => contractor.progress);
+        const contractorProgress = progressEntries.length
+            ? Math.round(progressEntries.reduce((total, entry) => total + entry.percentComplete, 0) / progressEntries.length)
+            : 0;
         const actualExpenses = expenses.reduce((sum, expense) => sum + expense.amount, 0);
         const estimatedBudget = projects.reduce((sum, project) => sum + project.budget, 0);
         const expenseTotals = new Map();
@@ -53,6 +79,7 @@ export class DashboardService {
         const delayedMilestones = projects.reduce((total, project) => (total + project.phases.reduce((phaseTotal, phase) => (phaseTotal + phase.milestones.filter((milestone) => milestone.status !== 'COMPLETED'
             && milestone.dueDate
             && milestone.dueDate.getTime() < now).length), 0)), 0);
+        const pendingMilestones = projects.reduce((total, project) => (total + project.phases.reduce((phaseTotal, phase) => (phaseTotal + phase.milestones.filter((milestone) => milestone.status === 'PENDING').length), 0)), 0);
         const allMilestones = projects.flatMap((project) => project.phases.flatMap((phase) => phase.milestones));
         const completedMilestones = allMilestones.filter((milestone) => milestone.status === 'COMPLETED').length;
         const projectProgress = allMilestones.length
@@ -75,6 +102,13 @@ export class DashboardService {
                     : 0,
                 overBudgetCount,
                 overallProgress: projectProgress,
+                completedTasks,
+                assignedTasks: tasks.length,
+                pendingApprovals: materialRequestCount + pendingInvoices + pendingMilestones,
+                pendingInvoices,
+                contractorProgress,
+                teamMembers,
+                organizations,
             },
             projectStatus: [
                 { name: 'Planning', value: projects.filter((project) => project.status === 'PLANNING').length },

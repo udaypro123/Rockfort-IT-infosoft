@@ -37,12 +37,18 @@ const projectMock = vi.hoisted(() => ({
 
 const taskMock = vi.hoisted(() => ({
   findOne: vi.fn(),
+  find: vi.fn(() => ({
+    distinct: vi.fn().mockResolvedValue([
+      { toString: () => '507f1f77bcf86cd799439020' },
+    ]),
+  })),
   countDocuments: vi.fn(),
 }))
 
 const contractorMock = vi.hoisted(() => ({
   invoice: {
     id: '507f1f77bcf86cd799439030',
+    projectId: '507f1f77bcf86cd799439020',
     status: 'SUBMITTED',
     approvalHistory: [] as Array<Record<string, unknown>>,
   },
@@ -171,9 +177,10 @@ describe('organization isolation', () => {
 
     await projectService.listProjects(actor)
 
-    expect(projectMock.find).toHaveBeenCalledWith({
+    expect(projectMock.find).toHaveBeenCalledWith(expect.objectContaining({
       organizationId: actor.organizationId,
-    })
+      _id: { $in: [{ toString: expect.any(Function) }] },
+    }))
   })
 
   it('scopes Sub Organization Admin project queries to their organization', async () => {
@@ -238,6 +245,8 @@ describe('task dependency workflow', () => {
     taskMock.findOne.mockResolvedValue({
       id: '507f1f77bcf86cd799439020',
       organizationId: '507f1f77bcf86cd799439012',
+      projectId: '507f1f77bcf86cd799439020',
+      assignees: ['507f1f77bcf86cd799439011'],
       dependencies: ['507f1f77bcf86cd799439021'],
       status: 'IN_PROGRESS',
       save: vi.fn().mockResolvedValue(undefined),
@@ -329,6 +338,7 @@ describe('approval workflow', () => {
   it('persists invoice rejection as a terminal REJECTED status', async () => {
     contractorMock.invoice.status = 'SUBMITTED'
     contractorMock.invoice.approvalHistory = []
+    contractorMock.invoice.projectId = '507f1f77bcf86cd799439020'
     contractorMock.findOne.mockResolvedValue({
       invoices: [contractorMock.invoice],
       userId: contractorMock.userId,

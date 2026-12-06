@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      mongo:
+        image: mongo:7
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand(\"ping\").ok'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            rockfort_backend/package-lock.json
+            rockfort_frontend/package-lock.json
+      - name: Install backend
+        run: npm ci --prefix rockfort_backend
+      - name: Install frontend
+        run: npm ci --prefix rockfort_frontend
+      - name: Backend lint
+        run: npm run lint --prefix rockfort_backend
+      - name: Frontend lint
+        run: npm run lint --prefix rockfort_frontend
+      - name: Typecheck
+        run: npm run typecheck --prefix rockfort_backend && npm run typecheck --prefix rockfort_frontend
+      - name: Backend tests
+        run: npm test --prefix rockfort_backend
+        env:
+          MONGODB_INTEGRATION_URI: mongodb://127.0.0.1:27017/rockfort_inventory_integration
+      - name: Frontend tests
+        run: npm test --prefix rockfort_frontend
+      - name: Production builds
+        run: npm run build --prefix rockfort_backend && npm run build --prefix rockfort_frontend
+      - name: Validate Docker Compose
+        run: docker compose config --quiet

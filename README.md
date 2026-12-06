@@ -1,182 +1,181 @@
 # Rockfort Construction Management Platform
 
-## Overview
+## 1. Project Overview
 
-A MERN-style construction management platform for organizations, projects, teams, tasks, contractors, inventory, expenses, documents, approvals, dashboards, and real-time updates.
+Rockfort is a construction management application for organizing projects, teams, tasks, contractors, inventory, expenses, documents, approvals, and operational dashboards. It supports multiple organizations, role-based access, and real-time updates.
 
-## Features
+## 2. Technology Stack
 
-- JWT authentication and role-based authorization
-- Organization-scoped multi-tenant project data
-- Projects, phases, milestones, and approval history
-- Task Kanban board, comments, dependencies, and assignments
-- Contractor profiles, project assignments, invoices, and approvals
-- Material inventory, stock movements, and material approvals
-- Dashboard metrics and project filtering
-- Project documents with stored-file isolation
-- Socket.IO project and organization events
-- Pagination, filtering, sorting, and seeded demo data
+- **Frontend:** React 19, TypeScript, Vite, React Router, DnD Kit, Recharts, Socket.IO Client
+- **Backend:** Node.js 22, Express 5, TypeScript, Zod, JWT, Socket.IO
+- **Database:** MongoDB 7 with Mongoose
+- **Infrastructure:** Docker Compose, multi-stage Docker builds, Nginx
+- **Tests and quality:** Vitest, Supertest, Testing Library, ESLint, Oxlint
 
-## Technology Stack
-
-- Backend: Node.js, Express, TypeScript, Mongoose/MongoDB, JWT, Socket.IO
-- Frontend: React, TypeScript, Vite, TanStack Query patterns, Dnd Kit, Recharts
-- Infrastructure: Docker Compose, MongoDB 7
-
-## Architecture
+## 3. Architecture and Folder Structure
 
 ```text
-rockfort_backend/src/
-  controllers/  HTTP validation and responses
-  dbc/          Database/application services
-  middleware/   Authentication and authorization
-  models/       Mongoose schemas and indexes
-  routes/       API route definitions
-  db/           Connection and demo seed
+rockfort_backend/
+  src/
+    config/       Environment configuration
+    controllers/  HTTP input/output handling
+    dbc/          Domain and database services
+    db/           MongoDB connection and demo seeder
+    middleware/   Authentication, validation, and error handling
+    models/       Mongoose schemas and indexes
+    routes/       Express API routes
+    utils/        Shared validation utilities
+  tests/          Backend unit and MongoDB integration tests
 
-rockfort_frontend/src/
-  app/          Application shell and route composition
-  features/     Feature pages, components, hooks, APIs, and types
-  components/   Shared layout, common, and UI components
-  contexts/     Application theme context
-  hooks/        Shared React hooks
-  services/     Cross-feature application services
-  shared/       API client and shared types
+rockfort_frontend/
+  src/
+    app/          Application entry composition and routes
+    components/   Shared layout and theme components
+    contexts/     Theme context
+    features/     Feature-based pages, APIs, hooks, types, and components
+    services/     Shared services
+    shared/       API client and common types
+  Dockerfile      Production frontend build and Nginx runtime
+
+.github/workflows/ci.yml
+Dockerfile         Production backend build and runtime
+docker-compose.yml Full-stack local deployment
 ```
 
-## Local Setup
+Request flow: Browser → React application → Express route/controller → domain service (`dbc`) → Mongoose → MongoDB. JWT authentication is used for HTTP and Socket.IO connections. Services enforce organization and project scoping.
 
-1. Install dependencies:
-   ```bash
-   npm install --prefix rockfort_backend
-   npm install --prefix rockfort_frontend
-   ```
-2. Copy `rockfort_backend/.env.example` to `rockfort_backend/.env.development`.
-3. Set `MONGODB_URI`, `JWT_SECRET`, `JWT_EXPIRES_IN`, `CLIENT_URL`, `PORT`, `UPLOAD_DIRECTORY`, and `SEED_PASSWORD`.
-4. Start MongoDB locally.
-5. Seed disposable demo data:
-   ```bash
-   npm run seed
-   ```
-6. Start the services:
+## 4. Features Implemented
+
+- JWT sign-in, user roles, and organization-scoped access
+- Projects, phases, milestones, team assignments, and approvals
+- Tasks, status changes, comments, assignments, and dependencies
+- Contractor profiles, project assignments, and invoices
+- Materials, stock adjustments, requests, and approval workflows
+- Dashboards, budget/expense views, and project filtering
+- Project document upload, listing, download, and deletion
+- Notifications, activity log, and Socket.IO updates
+- Pagination and search on supported collection endpoints
+- Seeded local demo dataset
+
+## 5. Installation Instructions
+
+Requirements: Node.js 22+, npm, and MongoDB 7+ for local backend development.
+
+Install reproducibly from the project root:
+
+```bash
+npm ci --prefix rockfort_backend
+npm ci --prefix rockfort_frontend
+```
+
+For local development:
+
+1. Copy `rockfort_backend/.env.example` to `rockfort_backend/.env.development`.
+2. Set `MONGODB_URI` to your local MongoDB instance, and set a private `JWT_SECRET` of at least 32 characters.
+3. Configure `SEED_PASSWORD` if you intend to run the demo seeder.
+4. Start the backend and frontend in separate terminals:
+
    ```bash
    npm run dev:backend
    npm run dev:frontend
    ```
 
-The frontend uses `http://localhost:5173` and the backend uses `http://localhost:5000` by default.
+Default development URLs are `http://localhost:5000` (API) and `http://localhost:5173` (web app). The MongoDB URI in the example file is configurable; configure a replica set when using MongoDB transactions.
 
-## Docker
+To seed **disposable local development data only**, run `npm run seed`. The script deletes existing application records in the configured database before inserting the demo data. It refuses to run when `NODE_ENV=production`. Never point this destructive seeder at production or shared data.
 
-```bash
-docker compose up --build
-```
+## 6. Environment Variables
 
-Services: MongoDB, backend, and frontend. MongoDB data persists in the `rockfort_mongo` volume. The backend waits for MongoDB health, and the frontend waits for backend health.
+Backend variables are documented in `rockfort_backend/.env.example`:
 
-## Demo Credentials
+| Variable | Purpose |
+|---|---|
+| `NODE_ENV` | `development`, `test`, or `production` |
+| `PORT` | Backend HTTP port |
+| `MONGODB_URI` | MongoDB connection URI |
+| `JWT_SECRET` | Signing secret; at least 32 characters, explicitly configured in production |
+| `JWT_EXPIRES_IN` | JWT lifetime (for example `7d`) |
+| `CLIENT_URL` | Allowed frontend origin |
+| `UPLOAD_DIRECTORY` | Local document storage directory |
+| `SEED_PASSWORD` | Password assigned to seeded demo users; development/testing only |
 
-The destructive demo seeder resets its database and is blocked in `NODE_ENV=production`. The configured `SEED_PASSWORD` is used for every seeded account.
+Frontend variables are documented in `rockfort_frontend/.env.example`:
 
-- Super Admin: `superadmin@rockfort.local`
-- Organization Admin: `user1@rockfort.local`
-- Project Manager: `user3@rockfort.local`
-- Site Engineer: `user5@rockfort.local`
-- Contractor: `user7@rockfort.local`
-- Sub Organization Admin: `user25@rockfort.local`
+| Variable | Purpose |
+|---|---|
+| `VITE_API_BASE_URL` | Backend API base URL |
+| `VITE_SOCKET_URL` | Socket.IO server origin |
 
-The seeded password is the value of `SEED_PASSWORD`.
+The root `.env.example` contains the Docker Compose `JWT_SECRET` variable. Replace its placeholder with a random secret before starting containers. Do not commit `.env` files or put real credentials in examples.
 
-## Role-Permission Matrix
+## 7. Docker Setup
 
-| Capability | Super Admin | Org Admin | Sub Org Admin | Project Manager | Site Engineer | Contractor |
-|---|---|---|---|---|---|---|
-| Global organizations/projects | Yes | No | No | No | No | No |
-| Organization users | Global/Org scoped | Yes | Delegated | No | No | No |
-| Project create/update/delete | Global | Yes | Yes | Create/update | No | No |
-| Task create/status/comment | Global | Yes | Yes | Yes | Assigned/create | Assigned |
-| Milestone/invoice approval | Yes | Yes | Yes | Yes | No | No |
-| Material approve/reject | Yes | Yes | Yes | Yes | No | No |
-| Inventory add/adjust | Yes | Yes | Yes | Yes | Adjust | No |
-| Document upload/delete | Global/upload/delete | Yes | Yes | Yes | Upload | No |
-| Assigned project access | All | Org scoped | Org scoped | Team scoped | Assigned-task scoped | Assigned-project scoped |
+Docker Desktop (or a compatible Docker Engine) and Docker Compose are required.
 
-## API Overview
+1. Copy root `.env.example` to `.env`.
+2. Replace the `JWT_SECRET` placeholder with a unique random value of at least 32 characters.
+3. Start the stack:
 
-- `/api/auth`: login, registration, current user, password reset, user management
-- `/api/projects`: project CRUD and milestone review
-- `/api/tasks`: task listing, creation, status changes, comments
-- `/api/dashboard`: organization/project dashboard metrics
-- `/api/contractors`: contractor profiles and invoices
-- `/api/inventory`: materials, adjustments, requests, approvals
-- `/api/expenses`: organization/project expenses
-- `/api/documents`: upload, list, download, delete
-- `/api/notifications`: notifications and activity
-- `/api/organizations`: organization records
+   ```bash
+   docker compose up --build
+   ```
 
-## Important Relationships
+The Compose stack includes MongoDB 7, a one-node replica set, backend API, and Nginx-served frontend. MongoDB data persists in the `rockfort_mongo` volume. Health checks gate service startup. The backend container runs as a non-root user.
 
-- A project belongs to one organization and has a team.
-- A task belongs to one project and organization, with assignees and dependencies.
-- A contractor profile belongs to one organization and one user; `assignedProjects` controls contractor access.
-- Material requests belong to an organization, project, engineer, and material.
-- Documents belong to an organization and project and store a server-generated safe filename.
-- Approval history records reviewer, decision, comment, and timestamp.
+Open `http://localhost:5173`; the API health endpoint is `http://localhost:5000/api/health`. Docker runtime behavior should be verified on a machine with its Docker daemon running.
 
-## Progress Calculation
+## 8. Demo Credentials
 
-When project milestones exist, overall progress is the percentage of completed milestones. If no milestones exist, progress falls back to completed tasks divided by total tasks. Empty datasets report `0`.
+These are **seeded local test accounts only**, not production accounts. The seeder assigns the same `SEED_PASSWORD` to each seeded account. The sample value in `rockfort_backend/.env.example` is `RockfortDemo2026!`; change it before seeding if desired.
 
-## Inventory Concurrency
+| Test role | Seeded test email |
+|---|---|
+| Super Admin | `superadmin@rockfort.local` |
+| Organization Admin | `user1@rockfort.local` |
+| Project Manager | `user3@rockfort.local` |
+| Site Engineer | `user5@rockfort.local` |
+| Contractor | `user7@rockfort.local` |
+| Sub Organization Admin | `user39@rockfort.local` |
 
-Inventory approval is guarded by:
+The demo seeder is destructive and disabled in production. Do not use these test accounts or passwords in a deployed environment.
 
-- An atomic MongoDB conditional stock update requiring `quantity - reserved >= requested quantity`
-- A conditional material-request transition from `PENDING`
-- A unique stock-movement idempotency key
-- Compensation of reserved stock if the request transition loses a concurrency race
+## 9. API Documentation
 
-Two approvals cannot reserve the same pending request. Only one request can consume the remaining stock.
+All API routes are under `/api`. Protected routes require `Authorization: Bearer <JWT>`.
 
-## Approval Workflows
+| Prefix | Purpose |
+|---|---|
+| `/api/health` | Service health |
+| `/api/auth` | Registration, login, current user, password reset, and user management |
+| `/api/organizations` | Organization records and management |
+| `/api/projects` | Project CRUD, project details, and milestone review |
+| `/api/tasks` | Task listing/creation, status changes, and comments |
+| `/api/dashboard` | Dashboard metrics and optional project filtering |
+| `/api/contractors` | Contractor records and invoice operations |
+| `/api/inventory` | Materials, stock adjustments, material requests, and reviews |
+| `/api/expenses` | Expenses and budget reporting |
+| `/api/documents` | Document listing, upload, download, and deletion |
+| `/api/notifications` | Notifications and activity records |
 
-Material requests, invoices, and milestones support pending/final states and approval history. Rejected material requests do not reserve inventory. A duplicate or already-final decision is rejected.
+Request bodies and route permissions are validated by the backend. See `rockfort_backend/src/routes/` and corresponding controllers for the route handlers and accepted request fields.
 
-## Real-Time Events
+## 10. Testing Instructions
 
-Socket clients join authorized organization, user, and project rooms. Contractors join only assigned project rooms. Project Managers join team project rooms; Site Engineers join project rooms for projects containing their assigned tasks; Super Admin joins all project rooms.
-
-Events include task creation/status/comments, project updates, notifications, and activity updates. Clients refetch authorized data after reconnect.
-
-## Testing
+Run from the repository root:
 
 ```bash
+npm run typecheck
 npm test
-npm run build
+npm test --prefix rockfort_frontend
 npm run lint
-docker compose config
+npm run build
+docker compose config --quiet
 ```
 
-The backend Vitest suite includes health, authentication, authorization, organization isolation, task dependencies, invoice, seed, and inventory scenario checks. Database-dependent tests should use a real MongoDB integration environment for final concurrency verification.
-
-## Seed Requirements
-
-The destructive demo seed creates:
-
-- 3 organizations
-- More than 20 users
-- 10 projects
-- 100 tasks
-- 20 contractor profiles
-- 50 materials
-- 30 material approval requests
-
-## Demo Recording
-
-Record login, role navigation, project filtering, Kanban drag/status changes, milestone/invoice/material approvals, inventory concurrency behavior, document upload/download, and logout.
+The backend tests include unit/API tests and a MongoDB integration test for simultaneous material-request approvals. That integration test requires MongoDB reachable at `MONGODB_INTEGRATION_URI`, or at its default local integration URI. GitHub Actions starts MongoDB for CI. Frontend tests use Vitest and Testing Library.
 
 ## Known Limitations
 
-- Real email delivery for password reset is not configured; development resets use a simulated OTP flow.
-- MongoDB integration/concurrency tests require a reachable MongoDB or replica set; they should not rely only on mocks.
-- Browser interaction and visual behavior require manual verification.
+- Password-reset email delivery is not configured; development uses a simulated OTP flow.
+- Docker container startup and browser-based UI behavior should be manually verified in the target environment.
+- Frontend production build may report a bundle-size advisory.

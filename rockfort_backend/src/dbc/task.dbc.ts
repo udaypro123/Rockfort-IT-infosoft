@@ -3,9 +3,9 @@ import type { AuthRequest } from '../middleware/auth.middleware.js'
 import { Project } from '../models/project.model.js'
 import { Task } from '../models/task.model.js'
 import { User } from '../models/user.model.js'
-import { Contractor } from '../models/contractor.model.js'
 import { notificationService } from './notification.dbc.js'
 import { socketService } from './socket.dbc.js'
+import { projectIdsContain, visibleProjectIds } from './project-access.dbc.js'
 
 function scope(actor: AuthRequest['user']) {
   if (!actor) throw new Error('UNAUTHORIZED')
@@ -38,17 +38,16 @@ export class TaskService {
     } = {},
   ) {
     const filter: Record<string, unknown> = scope(actor)
-    if (actor?.role === 'CONTRACTOR') {
-      const contractor = await Contractor.findOne({
-        userId: actor.id,
-        organizationId: actor.organizationId,
-      }).select('assignedProjects')
-      const assignedProjectIds = contractor?.assignedProjects ?? []
-      filter.projectId = { $in: assignedProjectIds }
+    const projectIds = await visibleProjectIds(actor)
+    if (projectIds !== null) filter.projectId = { $in: projectIds }
+    if (actor?.role === 'CONTRACTOR' || actor?.role === 'SITE_ENGINEER') {
       filter.assignees = actor.id
     }
     if (projectId) {
       await requireProject(actor, projectId)
+      if (!projectIdsContain(projectIds, projectId)) {
+        throw new Error('PROJECT_NOT_FOUND')
+      }
       filter.projectId = projectId
     }
     if (options.status) filter.status = options.status
@@ -98,6 +97,9 @@ export class TaskService {
     },
   ) {
     const project = await requireProject(actor, input.projectId)
+    if (!projectIdsContain(await visibleProjectIds(actor), input.projectId)) {
+      throw new Error('PROJECT_NOT_FOUND')
+    }
     if (!actor?.organizationId) throw new Error('ORGANIZATION_REQUIRED')
 
     const assignees = input.assignees ?? []
@@ -188,6 +190,9 @@ export class TaskService {
     if (!mongoose.isValidObjectId(taskId)) throw new Error('NOT_FOUND')
     const task = await Task.findOne({ _id: taskId, ...scope(actor) })
     if (!task) throw new Error('NOT_FOUND')
+    if (!projectIdsContain(await visibleProjectIds(actor), task.projectId.toString())) {
+      throw new Error('NOT_FOUND')
+    }
     if (expectedUpdatedAt) {
       const expected = new Date(expectedUpdatedAt)
       if (
@@ -197,7 +202,7 @@ export class TaskService {
         throw new Error('TASK_CONFLICT')
       }
     }
-    if (actor?.role === 'CONTRACTOR') {
+    if (actor?.role === 'CONTRACTOR' || actor?.role === 'SITE_ENGINEER') {
       const isAssignee = task.assignees.some(
         (id: { toString(): string }) => id.toString() === actor.id,
       )
@@ -248,7 +253,10 @@ export class TaskService {
     if (!mongoose.isValidObjectId(taskId)) throw new Error('NOT_FOUND')
     const task = await Task.findOne({ _id: taskId, ...scope(actor) })
     if (!task) throw new Error('NOT_FOUND')
-    if (actor?.role === 'CONTRACTOR') {
+    if (!projectIdsContain(await visibleProjectIds(actor), task.projectId.toString())) {
+      throw new Error('NOT_FOUND')
+    }
+    if (actor?.role === 'CONTRACTOR' || actor?.role === 'SITE_ENGINEER') {
       const isAssignee = task.assignees.some(
         (id: { toString(): string }) => id.toString() === actor.id,
       )

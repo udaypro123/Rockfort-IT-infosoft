@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import { Contractor } from '../models/contractor.model.js';
 import { Project } from '../models/project.model.js';
 import { User } from '../models/user.model.js';
+import { visibleProjectIds } from './project-access.dbc.js';
 function scope(actor) {
     if (!actor)
         throw new Error('UNAUTHORIZED');
@@ -12,12 +13,18 @@ function scope(actor) {
 export class ContractorService {
     async listContractors(actor, options = {}) {
         if (actor?.role === 'CONTRACTOR') {
-            const contractors = await Contractor.find({ userId: actor.id })
+            const contractors = await Contractor.find({
+                userId: actor.id,
+                organizationId: actor.organizationId,
+            })
                 .populate('assignedProjects', 'name location status')
                 .populate('userId', 'name email');
             return { contractors, pagination: { page: 1, limit: contractors.length, total: contractors.length, totalPages: 1 } };
         }
         const filter = scope(actor);
+        if (actor?.role === 'PROJECT_MANAGER') {
+            filter.assignedProjects = { $in: await visibleProjectIds(actor) ?? [] };
+        }
         if (options.search) {
             filter.$or = [
                 { companyName: { $regex: options.search, $options: 'i' } },

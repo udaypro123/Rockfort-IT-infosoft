@@ -2,6 +2,7 @@ import cors from 'cors'
 import express from 'express'
 import helmet from 'helmet'
 import morgan from 'morgan'
+import rateLimit from 'express-rate-limit'
 import { env } from './config/env.js'
 import { authRouter } from './routes/auth.routes.js'
 import { projectRouter } from './routes/project.routes.js'
@@ -20,9 +21,19 @@ export function createApp() {
   const app = express()
 
   app.use(helmet())
-  app.use(cors({ origin: env.CLIENT_URL, credentials: true }))
+  app.use(cors({
+    origin: env.CLIENT_URL,
+    credentials: true,
+    methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
+  }))
   app.use(morgan(env.NODE_ENV === 'test' ? 'tiny' : 'dev'))
   app.use(express.json({ limit: '10mb' }))
+  app.use('/api/auth', rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: env.NODE_ENV === 'test' ? 1000 : 100,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+  }))
 
   app.get('/api/health', (_req, res) => {
     res.status(200).json({

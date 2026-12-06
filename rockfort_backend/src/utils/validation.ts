@@ -53,3 +53,5 @@ export function coerceNumber(value: unknown): number | undefined {
   const number = Number(value)
   return Number.isFinite(number) ? number : undefined
 }
+
+export { z } from 'zod'

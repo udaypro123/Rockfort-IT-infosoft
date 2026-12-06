@@ -130,7 +130,7 @@ export default function WorkspacePage({
       .then((response) => setTasks(response.data.tasks))
       .catch(() => setTasks([]))
     api
-      .get<DashboardData>(`/dashboard${projectFilter ? `?projectId=${projectFilter}` : ''}`)
+      .get<DashboardData>('/dashboard')
       .then((response) => setDashboard(response.data))
       .catch(() => setDashboard(null))
     api
@@ -361,7 +361,7 @@ export default function WorkspacePage({
 
   async function runServerSearch() {
     const search = searchQuery.trim()
-    if (activeNav === 'Projects' || activeNav === 'Sites') {
+    if (activeNav === 'Projects' || activeNav === 'Sites' || activeNav === 'My Projects') {
       const response = await api.get<{ projects: ProjectRecord[] }>(
         `/projects?search=${encodeURIComponent(search)}&limit=20&page=1`,
       )
@@ -411,6 +411,19 @@ export default function WorkspacePage({
       setMaterials(materialResponse.data.materials)
     } catch (error) {
       if (axios.isAxiosError(error)) setAuthError(error.response?.data?.message || 'Could not review request')
+    }
+  }
+
+  async function reviewContractorInvoice(invoiceId: string, decision: 'APPROVED' | 'REJECTED') {
+    try {
+      await api.patch(`/contractors/invoices/${invoiceId}/review`, { decision })
+      const response = await api.get<{ contractors: ContractorRecord[] }>('/contractors')
+      setContractors(response.data.contractors)
+      setAuthError('')
+    } catch (error) {
+      if (axios.isAxiosError(error)) {
+        setAuthError(error.response?.data?.message || 'Could not review invoice')
+      }
     }
   }
 
@@ -603,7 +616,7 @@ export default function WorkspacePage({
               <p>Operations</p>
               <h2>{activeNav}</h2>
             </div>
-            {canManageUsers && activeNav === 'Dashboard' && (
+            {canManageUsers && ['Dashboard', 'Users', 'Teams'].includes(activeNav) && (
               <button
                 type="button"
                 className="primary-button compact"
@@ -616,7 +629,7 @@ export default function WorkspacePage({
                 <Plus size={16} /> Add user
               </button>
             )}
-            {['SUPER_ADMIN', 'ORGANIZATION_ADMIN', 'SUB_ORGANIZATION_ADMIN', 'PROJECT_MANAGER'].includes(user.role) &&
+            {['ORGANIZATION_ADMIN', 'SUB_ORGANIZATION_ADMIN', 'PROJECT_MANAGER'].includes(user.role) &&
               (activeNav === 'Projects' || activeNav === 'Sites') && (
                 <button
                   type="button"
@@ -661,30 +674,100 @@ export default function WorkspacePage({
 
           {activeNav === 'Dashboard' ? (
             <>
-              <section className="metric-grid">
-                <article className="metric-card primary">
-                  <span>Total projects</span>
-                  <strong>{dashboard?.summary.totalProjects ?? projects.length}</strong>
-                </article>
-                <article className="metric-card">
-                  <span>Active sites</span>
-                  <strong>{dashboard?.summary.activeSites ?? 0}</strong>
-                </article>
-                <article className="metric-card">
-                  <span>Open tasks</span>
-                  <strong>{dashboard?.summary.pendingTasks ?? 0}</strong>
-                </article>
-                <article className="metric-card">
-                  <span>Overall progress</span>
-                  <strong>{dashboard?.summary.overallProgress ?? 0}%</strong>
-                </article>
-              </section>
-              <section className="metric-grid secondary-metrics">
-                <article className="metric-card"><span>Contractors</span><strong>{dashboard?.summary.contractors ?? 0}</strong></article>
-                <article className="metric-card"><span>Delayed milestones</span><strong>{dashboard?.summary.delayedMilestones ?? 0}</strong></article>
-                <article className="metric-card"><span>Actual expenses</span><strong>${(dashboard?.summary.actualExpenses ?? 0).toLocaleString()}</strong></article>
-                <article className="metric-card"><span>Budget utilization</span><strong>{dashboard?.summary.budgetUtilization ?? 0}%</strong></article>
-              </section>
+              {(() => {
+                const summary = dashboard?.summary
+                const tasksInProgress = dashboard?.taskStatus.find((item) => item.name === 'In progress')?.value ?? 0
+                const primaryCards: Array<{ label: string; value: string | number }> =
+                  user.role === 'SUPER_ADMIN'
+                    ? [
+                        { label: 'Organizations', value: summary?.organizations ?? organizations.length },
+                        { label: 'Projects', value: summary?.totalProjects ?? projects.length },
+                        { label: 'Active projects', value: summary?.activeSites ?? 0 },
+                        { label: 'Pending approvals', value: summary?.pendingApprovals ?? 0 },
+                      ]
+                    : user.role === 'ORGANIZATION_ADMIN' || user.role === 'SUB_ORGANIZATION_ADMIN'
+                      ? [
+                          { label: 'Organization projects', value: summary?.totalProjects ?? projects.length },
+                          { label: 'Team members', value: summary?.teamMembers ?? users.length },
+                          { label: 'Contractors', value: summary?.contractors ?? contractors.length },
+                          { label: 'Pending approvals', value: summary?.pendingApprovals ?? 0 },
+                        ]
+                      : user.role === 'PROJECT_MANAGER'
+                        ? [
+                            { label: 'My projects', value: summary?.totalProjects ?? projects.length },
+                            { label: 'Active sites', value: summary?.activeSites ?? 0 },
+                            { label: 'Tasks in progress', value: tasksInProgress },
+                            { label: 'Delayed milestones', value: summary?.delayedMilestones ?? 0 },
+                          ]
+                        : user.role === 'SITE_ENGINEER'
+                          ? [
+                              { label: 'Assigned tasks', value: summary?.assignedTasks ?? tasks.length },
+                              { label: 'Open tasks', value: summary?.pendingTasks ?? 0 },
+                              { label: 'My material requests', value: summary?.materialRequests ?? 0 },
+                              { label: 'Completed tasks', value: summary?.completedTasks ?? 0 },
+                            ]
+                          : [
+                              { label: 'My assigned projects', value: summary?.totalProjects ?? projects.length },
+                              { label: 'My assigned tasks', value: summary?.assignedTasks ?? tasks.length },
+                              { label: 'Reported work progress', value: `${summary?.contractorProgress ?? 0}%` },
+                              { label: 'Invoices awaiting review', value: summary?.pendingInvoices ?? 0 },
+                            ]
+                const secondaryCards: Array<{ label: string; value: string | number }> =
+                  user.role === 'SUPER_ADMIN'
+                    ? [
+                        { label: 'Users', value: summary?.teamMembers ?? users.length },
+                        { label: 'Contractors', value: summary?.contractors ?? contractors.length },
+                        { label: 'Actual expenses', value: `$${(summary?.actualExpenses ?? 0).toLocaleString()}` },
+                        { label: 'Overall progress', value: `${summary?.overallProgress ?? 0}%` },
+                      ]
+                    : user.role === 'ORGANIZATION_ADMIN' || user.role === 'SUB_ORGANIZATION_ADMIN'
+                      ? [
+                          { label: 'Active sites', value: summary?.activeSites ?? 0 },
+                          { label: 'Open tasks', value: summary?.pendingTasks ?? 0 },
+                          { label: 'Actual expenses', value: `$${(summary?.actualExpenses ?? 0).toLocaleString()}` },
+                          { label: 'Budget utilization', value: `${summary?.budgetUtilization ?? 0}%` },
+                        ]
+                      : user.role === 'PROJECT_MANAGER'
+                        ? [
+                            { label: 'Overall progress', value: `${summary?.overallProgress ?? 0}%` },
+                            { label: 'Contractors', value: summary?.contractors ?? 0 },
+                            { label: 'Actual expenses', value: `$${(summary?.actualExpenses ?? 0).toLocaleString()}` },
+                            { label: 'Budget utilization', value: `${summary?.budgetUtilization ?? 0}%` },
+                          ]
+                        : user.role === 'SITE_ENGINEER'
+                          ? [
+                              { label: 'Tasks in review', value: dashboard?.taskStatus.find((item) => item.name === 'Review')?.value ?? 0 },
+                              { label: 'Tasks completed', value: summary?.completedTasks ?? 0 },
+                              { label: 'Active sites', value: summary?.activeSites ?? 0 },
+                              { label: 'Delayed milestones', value: summary?.delayedMilestones ?? 0 },
+                            ]
+                          : [
+                              { label: 'Tasks awaiting review', value: dashboard?.taskStatus.find((item) => item.name === 'Review')?.value ?? 0 },
+                              { label: 'Completed tasks', value: summary?.completedTasks ?? 0 },
+                              { label: 'Open tasks', value: summary?.pendingTasks ?? 0 },
+                              { label: 'Project progress', value: `${summary?.overallProgress ?? 0}%` },
+                            ]
+                return (
+                  <>
+                    <section className="metric-grid">
+                      {primaryCards.map((card, index) => (
+                        <article className={index === 0 ? 'metric-card primary' : 'metric-card'} key={card.label}>
+                          <span>{card.label}</span>
+                          <strong>{card.value}</strong>
+                        </article>
+                      ))}
+                    </section>
+                    <section className="metric-grid secondary-metrics">
+                      {secondaryCards.map((card) => (
+                        <article className="metric-card" key={card.label}>
+                          <span>{card.label}</span>
+                          <strong>{card.value}</strong>
+                        </article>
+                      ))}
+                    </section>
+                  </>
+                )
+              })()}
               <section className="chart-grid">
                 <article className="panel chart-panel">
                   <div className="panel-heading"><div><span>Portfolio</span><h3>Project status</h3></div></div>
@@ -760,7 +843,118 @@ export default function WorkspacePage({
               )}
             </>
           ) : (
-            activeNav === 'Notifications' ? (
+            activeNav === 'Users' || activeNav === 'Teams' ? (
+              <section className="panel">
+                <div className="panel-heading">
+                  <div><span>People</span><h3>{activeNav === 'Users' ? 'Platform users' : 'Organization team'}</h3></div>
+                </div>
+                {users.length === 0 ? (
+                  <div className="empty-state">No users found.</div>
+                ) : (
+                  <div className="table-wrap">
+                    <table>
+                      <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th></tr></thead>
+                      <tbody>
+                        {users.map((item) => (
+                          <tr key={item.id}>
+                            <td>{item.name}</td>
+                            <td>{item.email}</td>
+                            <td>{ROLE_LABELS[item.role]}</td>
+                            <td><span className={item.isActive ? 'status-pill' : 'status-pill inactive'}>{item.isActive ? 'Active' : 'Inactive'}</span></td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+            ) : activeNav === 'Approvals' ? (
+              <>
+              <section className="panel">
+                <div className="panel-heading">
+                  <div><span>Review queue</span><h3>Material request approvals</h3></div>
+                </div>
+                {materialRequests.length === 0 ? (
+                  <div className="empty-state">No material requests are available in your work scope.</div>
+                ) : (
+                  <div className="table-wrap">
+                    <table>
+                      <thead><tr><th>Material</th><th>Project</th><th>Quantity</th><th>Status</th><th>Decision</th></tr></thead>
+                      <tbody>
+                        {materialRequests.map((request) => {
+                          const material = typeof request.materialId === 'object' ? request.materialId : null
+                          const project = typeof request.projectId === 'object' ? request.projectId : null
+                          return (
+                            <tr key={request._id}>
+                              <td>{material?.name ?? 'Material'}</td>
+                              <td>{project?.name ?? 'Project'}</td>
+                              <td>{request.quantity}</td>
+                              <td><span className="status-pill">{request.status}</span></td>
+                              <td>
+                                {request.status === 'PENDING' && ['SUPER_ADMIN', 'ORGANIZATION_ADMIN', 'SUB_ORGANIZATION_ADMIN', 'PROJECT_MANAGER'].includes(user.role)
+                                  ? <>
+                                      <button type="button" className="table-action" onClick={() => void reviewInventoryRequest(request._id, 'APPROVED')}>Approve</button>
+                                      <button type="button" className="table-action danger" onClick={() => void reviewInventoryRequest(request._id, 'REJECTED')}>Reject</button>
+                                    </>
+                                  : request.approvalHistory.at(-1)?.comment || 'No decision recorded'}
+                              </td>
+                            </tr>
+                          )
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+              {['SUPER_ADMIN', 'ORGANIZATION_ADMIN', 'SUB_ORGANIZATION_ADMIN', 'PROJECT_MANAGER'].includes(user.role) && (
+                <section className="panel">
+                  <div className="panel-heading">
+                    <div><span>Review queue</span><h3>Contractor invoices</h3></div>
+                  </div>
+                  {contractors.every((contractor) => !contractor.invoices.some((invoice) => invoice.status === 'SUBMITTED')) ? (
+                    <div className="empty-state">No contractor invoices are awaiting review.</div>
+                  ) : (
+                    <div className="table-wrap">
+                      <table>
+                        <thead><tr><th>Contractor</th><th>Project</th><th>Amount</th><th>Decision</th></tr></thead>
+                        <tbody>
+                          {contractors.flatMap((contractor) =>
+                            contractor.invoices
+                              .filter((invoice) => invoice.status === 'SUBMITTED')
+                              .map((invoice) => (
+                                <tr key={invoice._id}>
+                                  <td>{contractor.companyName}</td>
+                                  <td>{projects.find((project) => project._id === String(invoice.projectId))?.name ?? 'Assigned project'}</td>
+                                  <td>${invoice.amount.toLocaleString()}</td>
+                                  <td>
+                                    <button
+                                      type="button"
+                                      className="table-action"
+                                      disabled={!invoice._id}
+                                      onClick={() => invoice._id && void reviewContractorInvoice(invoice._id, 'APPROVED')}
+                                    >
+                                      Approve
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="table-action danger"
+                                      disabled={!invoice._id}
+                                      onClick={() => invoice._id && void reviewContractorInvoice(invoice._id, 'REJECTED')}
+                                    >
+                                      Reject
+                                    </button>
+                                  </td>
+                                </tr>
+                              )),
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </section>
+              )}
+              </>
+            ) : activeNav === 'Notifications' ? (
               <section className="panel">
                 <div className="panel-heading">
                   <div><span>Inbox</span><h3>Notifications</h3></div>
@@ -1001,7 +1195,7 @@ export default function WorkspacePage({
                   </div>
                 )}
               </section>
-            ) : (activeNav === 'Projects' || activeNav === 'Sites') ? (
+            ) : (activeNav === 'Projects' || activeNav === 'Sites' || activeNav === 'My Projects') ? (
               <section className="panel">
                 <div className="panel-heading">
                   <div><span>Portfolio</span><h3>Construction projects</h3></div>
@@ -1011,14 +1205,14 @@ export default function WorkspacePage({
                 ) : (
                   <div className="table-wrap">
                     <table>
-                      <thead><tr><th>Project</th><th>Location</th><th>Status</th><th>Budget</th><th>Completion</th></tr></thead>
+                      <thead><tr><th>Project</th><th>Location</th><th>Status</th>{!['SITE_ENGINEER', 'CONTRACTOR'].includes(user.role) && <th>Budget</th>}<th>Completion</th></tr></thead>
                       <tbody>
                         {projects.map((project) => (
                           <tr key={project._id}>
                             <td>{project.name}</td>
                             <td>{project.location}</td>
                             <td><span className="status-pill">{project.status.replace('_', ' ')}</span></td>
-                            <td>${project.budget.toLocaleString()}</td>
+                            {!['SITE_ENGINEER', 'CONTRACTOR'].includes(user.role) && <td>${project.budget.toLocaleString()}</td>}
                             <td>{new Date(project.expectedCompletionDate).toLocaleDateString()}</td>
                           </tr>
                         ))}

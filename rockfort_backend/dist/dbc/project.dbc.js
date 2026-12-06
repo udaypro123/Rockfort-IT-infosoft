@@ -7,6 +7,7 @@ import { Expense } from '../models/expense.model.js';
 import { MaterialRequest } from '../models/material-request.model.js';
 import { notificationService } from './notification.dbc.js';
 import { socketService } from './socket.dbc.js';
+import { projectIdsContain, visibleProjectIds } from './project-access.dbc.js';
 function organizationFilter(actor) {
     if (!actor)
         throw new Error('UNAUTHORIZED');
@@ -17,13 +18,9 @@ function organizationFilter(actor) {
 export class ProjectService {
     async listProjects(actor, options = {}) {
         const filter = organizationFilter(actor);
-        if (actor?.role === 'CONTRACTOR') {
-            const contractor = await Contractor.findOne({
-                userId: actor.id,
-                organizationId: actor.organizationId,
-            }).select('assignedProjects');
-            filter._id = { $in: contractor?.assignedProjects ?? [] };
-        }
+        const projectIds = await visibleProjectIds(actor);
+        if (projectIds !== null)
+            filter._id = { $in: projectIds };
         if (options.status)
             filter.status = options.status;
         if (options.search) {
@@ -61,17 +58,9 @@ export class ProjectService {
             _id: projectId,
             ...organizationFilter(actor),
         };
-        if (actor?.role === 'CONTRACTOR') {
-            const contractor = await Contractor.findOne({
-                userId: actor.id,
-                organizationId: actor.organizationId,
-            }).select('assignedProjects');
-            const assigned = (contractor?.assignedProjects ?? [])
-                .map((id) => id.toString())
-                .includes(projectId);
-            if (!assigned)
-                return null;
-        }
+        const projectIds = await visibleProjectIds(actor);
+        if (!projectIdsContain(projectIds, projectId))
+            return null;
         return Project.findOne(filter).populate('team', 'name email role');
     }
     async createProject(actor, input) {
@@ -97,7 +86,10 @@ export class ProjectService {
             || expectedCompletionDate < startDate) {
             throw new Error('INVALID_PROJECT_DATES');
         }
-        const team = input.team ?? [];
+        const team = [...new Set(input.team ?? [])];
+        if (actor.role === 'PROJECT_MANAGER' && !team.includes(actor.id)) {
+            team.push(actor.id);
+        }
         if (team.length) {
             const validTeamUsers = await User.countDocuments({
                 _id: { $in: team },
@@ -154,6 +146,9 @@ export class ProjectService {
         });
         if (!project)
             throw new Error('NOT_FOUND');
+        if (!projectIdsContain(await visibleProjectIds(actor), projectId)) {
+            throw new Error('NOT_FOUND');
+        }
         if (input.team?.length) {
             const validTeamUsers = await User.countDocuments({
                 _id: { $in: input.team },

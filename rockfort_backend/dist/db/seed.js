@@ -9,6 +9,7 @@ import { Contractor } from '../models/contractor.model.js';
 import { Material } from '../models/inventory.model.js';
 import { MaterialRequest } from '../models/material-request.model.js';
 import { StockMovement } from '../models/stock-movement.model.js';
+import { Expense } from '../models/expense.model.js';
 async function seed() {
     if (env.NODE_ENV === 'production') {
         throw new Error('Demo seeding is disabled in production');
@@ -19,6 +20,7 @@ async function seed() {
     await mongoose.connect(env.MONGODB_URI);
     await Promise.all([
         StockMovement.deleteMany({}),
+        Expense.deleteMany({}),
         MaterialRequest.deleteMany({}),
         Task.deleteMany({}),
         Contractor.deleteMany({}),
@@ -88,7 +90,9 @@ async function seed() {
     for (let projectIndex = 0; projectIndex < 10; projectIndex++) {
         const organization = organizations[projectIndex % organizations.length];
         const organizationUsers = usersByOrganization.get(organization.id) ?? [];
-        const projectManager = organizationUsers.find((user) => user.role === 'PROJECT_MANAGER');
+        const projectManagers = organizationUsers.filter((user) => user.role === 'PROJECT_MANAGER');
+        const projectManager = projectManagers[Math.floor(projectIndex / organizations.length) % projectManagers.length];
+        const isActive = projectIndex % 4 === 0 || projectIndex % 4 === 3;
         projects.push({
             organizationId: organization.id,
             name: `Construction Project ${projectIndex + 1}`,
@@ -101,19 +105,39 @@ async function seed() {
             status: projectIndex % 4 === 0 ? 'ACTIVE' : projectIndex % 4 === 1 ? 'PLANNING' : projectIndex % 4 === 2 ? 'ON_HOLD' : 'COMPLETED',
             phases: [
                 {
-                    name: 'Planning',
-                    milestones: [{ name: 'Initial approval', status: 'PENDING' }],
+                    name: 'Foundation',
+                    startDate: new Date(2026, 0, 1 + projectIndex),
+                    endDate: new Date(2026, 2, 1 + projectIndex),
+                    milestones: [
+                        {
+                            name: 'Site preparation',
+                            status: projectIndex % 3 === 0 ? 'COMPLETED' : 'PENDING',
+                            dueDate: new Date(2026, 3, 5 + projectIndex),
+                        },
+                        {
+                            name: 'Foundation inspection',
+                            status: projectIndex % 4 === 0 ? 'COMPLETED' : 'PENDING',
+                            dueDate: new Date(2026, 5, 10 + projectIndex),
+                        },
+                    ],
+                },
+                {
+                    name: 'Structure',
+                    startDate: new Date(2026, 3, 1 + projectIndex),
+                    endDate: new Date(2026, 8, 1 + projectIndex),
+                    milestones: [
+                        {
+                            name: 'Structural framing',
+                            status: isActive && projectIndex % 2 === 0 ? 'COMPLETED' : 'PENDING',
+                            dueDate: new Date(2026, 9, 8 + projectIndex),
+                        },
+                    ],
                 },
             ],
         });
     }
     const createdProjects = await Project.insertMany(projects);
     const contractorProfiles = [];
-    await Contractor.collection.dropIndex('userId_1').catch((error) => {
-        if (!(error instanceof Error) || !error.message.includes('IndexNotFound')) {
-            return;
-        }
-    });
     for (let contractorIndex = 0; contractorIndex < 20; contractorIndex++) {
         const organization = organizations[contractorIndex % organizations.length];
         const organizationUsers = usersByOrganization.get(organization.id) ?? [];
@@ -121,9 +145,13 @@ async function seed() {
         const contractorUser = contractorUsers[Math.floor(contractorIndex / organizations.length) % contractorUsers.length];
         if (!contractorUser)
             continue;
-        const assignedProject = createdProjects.find((project) => project.organizationId.toString() === organization.id);
+        const organizationProjects = createdProjects.filter((project) => project.organizationId.toString() === organization.id);
+        const assignedProject = organizationProjects[Math.floor(contractorIndex / organizations.length) % organizationProjects.length];
         if (!assignedProject)
             continue;
+        const manager = organizationUsers.find((user) => user.role === 'PROJECT_MANAGER' && assignedProject.team.some((id) => id.toString() === user.id));
+        const invoiceStatus = ['SUBMITTED', 'APPROVED', 'PAID', 'REJECTED'][contractorIndex % 4];
+        const invoiceIsReviewed = ['APPROVED', 'PAID', 'REJECTED'].includes(invoiceStatus);
         contractorProfiles.push({
             organizationId: organization.id,
             userId: contractorUser.id,
@@ -133,8 +161,26 @@ async function seed() {
             agreedCosts: [{ projectId: assignedProject.id, amount: 50000 + contractorIndex * 1000 }],
             assignedProjects: [assignedProject.id],
             workAssignments: ['Foundation', 'Structural work'],
-            progress: [],
-            invoices: [],
+            progress: [{
+                    projectId: assignedProject.id,
+                    percentComplete: 15 + (contractorIndex * 7) % 80,
+                    note: ['Foundation completed', 'Materials delivered', 'Structural work ongoing'][contractorIndex % 3],
+                    createdAt: new Date(2026, 10, 20 + (contractorIndex % 8)),
+                    updatedAt: new Date(2026, 10, 20 + (contractorIndex % 8)),
+                }],
+            invoices: [{
+                    projectId: assignedProject.id,
+                    amount: 12000 + contractorIndex * 750,
+                    status: invoiceStatus,
+                    approvalHistory: invoiceIsReviewed && manager
+                        ? [{
+                                reviewerId: manager.id,
+                                decision: invoiceStatus === 'REJECTED' ? 'REJECTED' : 'APPROVED',
+                                comment: invoiceStatus === 'REJECTED' ? 'Please attach the completion report.' : 'Verified against project progress.',
+                                reviewedAt: new Date(2026, 10, 15 + (contractorIndex % 10)),
+                            }]
+                        : [],
+                }],
         });
     }
     const createdContractors = await Contractor.insertMany(contractorProfiles);
@@ -143,7 +189,13 @@ async function seed() {
     for (let taskIndex = 0; taskIndex < 100; taskIndex++) {
         const project = createdProjects[taskIndex % createdProjects.length];
         const organizationUsers = usersByOrganization.get(project.organizationId.toString()) ?? [];
-        const assignee = organizationUsers.find((user) => user.role === 'SITE_ENGINEER');
+        const engineers = organizationUsers.filter((user) => user.role === 'SITE_ENGINEER');
+        const engineer = engineers[Math.floor(taskIndex / createdProjects.length) % engineers.length];
+        const projectContractor = createdContractors.find((contractor) => contractor.assignedProjects.some((id) => id.toString() === project.id));
+        const contractorUserId = projectContractor?.userId.toString();
+        const assigneeId = taskIndex % 3 === 0 && contractorUserId
+            ? contractorUserId
+            : engineer.id;
         tasks.push({
             organizationId: project.organizationId,
             projectId: project.id,
@@ -151,7 +203,7 @@ async function seed() {
             description: `Seeded task ${taskIndex + 1} for ${project.name}`,
             priority: ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'][taskIndex % 4],
             deadline: new Date(2026, 8, 1 + (taskIndex % 28)),
-            assignees: assignee ? [assignee.id] : [],
+            assignees: [assigneeId],
             dependencies: [],
             status: ['TODO', 'IN_PROGRESS', 'REVIEW', 'DONE'][taskIndex % 4],
             comments: [],
@@ -176,23 +228,53 @@ async function seed() {
     for (let requestIndex = 0; requestIndex < 30; requestIndex++) {
         const project = createdProjects[requestIndex % createdProjects.length];
         const organizationUsers = usersByOrganization.get(project.organizationId.toString()) ?? [];
-        const engineer = organizationUsers.find((user) => user.role === 'SITE_ENGINEER');
-        const material = createdMaterials.find((item) => item.organizationId.toString() === project.organizationId.toString());
-        if (!engineer || !material)
+        const engineers = organizationUsers.filter((user) => user.role === 'SITE_ENGINEER');
+        const engineer = engineers[Math.floor(requestIndex / createdProjects.length) % engineers.length];
+        const managers = organizationUsers.filter((user) => user.role === 'PROJECT_MANAGER');
+        const reviewer = managers[requestIndex % managers.length];
+        const organizationMaterials = createdMaterials.filter((item) => item.organizationId.toString() === project.organizationId.toString());
+        const material = organizationMaterials[Math.floor(requestIndex / 3) % organizationMaterials.length];
+        const status = requestIndex % 3 === 0 ? 'APPROVED' : requestIndex % 3 === 1 ? 'REJECTED' : 'PENDING';
+        if (!engineer || !reviewer || !material)
             continue;
         approvalRequests.push({
-            organizationId: project.organizationId,
-            projectId: project.id,
-            engineerId: engineer.id,
-            materialId: material.id,
+            organizationId: new mongoose.Types.ObjectId(project.organizationId.toString()),
+            projectId: new mongoose.Types.ObjectId(project.id),
+            engineerId: new mongoose.Types.ObjectId(engineer.id),
+            materialId: new mongoose.Types.ObjectId(material.id),
             quantity: 5 + (requestIndex % 10),
-            status: requestIndex % 3 === 0 ? 'APPROVED' : requestIndex % 3 === 1 ? 'REJECTED' : 'PENDING',
+            status,
             idempotencyKey: `seed-request-${requestIndex + 1}`,
-            approvalHistory: [],
+            approvalHistory: status === 'PENDING'
+                ? []
+                : [{
+                        reviewerId: new mongoose.Types.ObjectId(reviewer.id),
+                        decision: status === 'APPROVED' ? 'APPROVED' : 'REJECTED',
+                        comment: status === 'APPROVED' ? 'Approved for scheduled site work.' : 'Revise the requested quantity and resubmit.',
+                        reviewedAt: new Date(2026, 10, 12 + (requestIndex % 15)),
+                    }],
         });
     }
     await MaterialRequest.insertMany(approvalRequests);
-    void createdContractors;
+    await Promise.all(createdMaterials.map(async (material) => {
+        const reserved = approvalRequests
+            .filter((request) => request.status === 'APPROVED'
+            && request.materialId.toString() === material.id)
+            .reduce((total, request) => total + request.quantity, 0);
+        await Material.updateOne({ _id: material.id }, { $set: { reserved } });
+    }));
+    await Expense.insertMany(createdProjects.flatMap((project, projectIndex) => {
+        const amounts = [18000 + projectIndex * 1200, 7200 + projectIndex * 500];
+        return amounts.map((amount, expenseIndex) => ({
+            organizationId: project.organizationId,
+            projectId: project.id,
+            description: expenseIndex === 0 ? 'Site material delivery' : 'Equipment rental',
+            type: expenseIndex === 0 ? 'MATERIAL' : 'EQUIPMENT',
+            amount,
+            expenseDate: new Date(2026, 10, 4 + expenseIndex * 10),
+            idempotencyKey: `seed-expense-${project.id}-${expenseIndex}`,
+        }));
+    }));
     console.log('Demo data seeded successfully.');
     console.log(`Organizations: ${organizations.length}`);
     console.log(`Users: ${createdUsers.length}`);

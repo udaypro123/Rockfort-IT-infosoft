@@ -4,6 +4,7 @@ import { MaterialRequest } from '../models/material-request.model.js';
 import { Project } from '../models/project.model.js';
 import { notificationService } from './notification.dbc.js';
 import { StockMovement } from '../models/stock-movement.model.js';
+import { projectIdsContain, visibleProjectIds } from './project-access.dbc.js';
 function scope(actor) {
     if (!actor)
         throw new Error('UNAUTHORIZED');
@@ -41,6 +42,11 @@ export class InventoryService {
         const filter = actor?.role === 'SUPER_ADMIN'
             ? {}
             : { organizationId: actor?.organizationId };
+        const projectIds = await visibleProjectIds(actor);
+        if (projectIds !== null)
+            filter.projectId = { $in: projectIds };
+        if (actor?.role === 'SITE_ENGINEER')
+            filter.engineerId = actor.id;
         return MaterialRequest.find(filter)
             .populate('projectId', 'name')
             .populate('materialId', 'name sku unit')
@@ -88,7 +94,7 @@ export class InventoryService {
             }
             throw error;
         }
-        const material = await Material.findOneAndUpdate(filter, { $inc: { quantity: adjustment } }, { new: true });
+        const material = await Material.findOneAndUpdate(filter, { $inc: { quantity: adjustment } }, { returnDocument: 'after' });
         if (!material) {
             await StockMovement.deleteOne({
                 organizationId: actor.organizationId,
@@ -107,6 +113,9 @@ export class InventoryService {
         });
         if (!project)
             throw new Error('PROJECT_NOT_FOUND');
+        if (!projectIdsContain(await visibleProjectIds(actor), input.projectId)) {
+            throw new Error('PROJECT_NOT_FOUND');
+        }
         const material = await Material.findOne({
             _id: input.materialId,
             organizationId: actor.organizationId,
@@ -135,7 +144,7 @@ export class InventoryService {
             _id: materialId,
             organizationId,
             $expr: { $gte: [{ $subtract: ['$quantity', '$reserved'] }, quantity] },
-        }, { $inc: { reserved: quantity } }, { new: true });
+        }, { $inc: { reserved: quantity } }, { returnDocument: 'after' });
     }
     async reviewMaterialRequest(actor, requestId, decision, comment = '') {
         if (!mongoose.isValidObjectId(requestId))
@@ -155,6 +164,9 @@ export class InventoryService {
         });
         if (!request)
             throw new Error('NOT_FOUND');
+        if (!projectIdsContain(await visibleProjectIds(actor), request.projectId.toString())) {
+            throw new Error('NOT_FOUND');
+        }
         const historyEntry = {
             reviewerId: new mongoose.Types.ObjectId(actor.id),
             decision,
@@ -183,7 +195,7 @@ export class InventoryService {
                 }
                 throw error;
             }
-            const updated = await MaterialRequest.findOneAndUpdate({ _id: requestId, organizationId: request.organizationId, status: 'PENDING' }, { $set: { status: 'APPROVED' }, $push: { approvalHistory: historyEntry } }, { new: true });
+            const updated = await MaterialRequest.findOneAndUpdate({ _id: requestId, organizationId: request.organizationId, status: 'PENDING' }, { $set: { status: 'APPROVED' }, $push: { approvalHistory: historyEntry } }, { returnDocument: 'after' });
             if (!updated) {
                 await StockMovement.deleteOne({
                     organizationId: request.organizationId,
@@ -195,7 +207,7 @@ export class InventoryService {
             request.status = updated.status;
         }
         else {
-            const updated = await MaterialRequest.findOneAndUpdate({ _id: requestId, organizationId: request.organizationId, status: 'PENDING' }, { $set: { status: 'REJECTED' }, $push: { approvalHistory: historyEntry } }, { new: true });
+            const updated = await MaterialRequest.findOneAndUpdate({ _id: requestId, organizationId: request.organizationId, status: 'PENDING' }, { $set: { status: 'REJECTED' }, $push: { approvalHistory: historyEntry } }, { returnDocument: 'after' });
             if (!updated)
                 throw new Error('NOT_PENDING');
             request.status = updated.status;

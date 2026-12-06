@@ -5,6 +5,7 @@ import { MaterialRequest } from '../models/material-request.model.js'
 import { Project } from '../models/project.model.js'
 import { notificationService } from './notification.dbc.js'
 import { StockMovement } from '../models/stock-movement.model.js'
+import { projectIdsContain, visibleProjectIds } from './project-access.dbc.js'
 
 function scope(actor: AuthRequest['user']) {
   if (!actor) throw new Error('UNAUTHORIZED')
@@ -51,9 +52,12 @@ export class InventoryService {
   }
 
   async listMaterialRequests(actor: AuthRequest['user']) {
-    const filter = actor?.role === 'SUPER_ADMIN'
+    const filter: Record<string, unknown> = actor?.role === 'SUPER_ADMIN'
       ? {}
       : { organizationId: actor?.organizationId }
+    const projectIds = await visibleProjectIds(actor)
+    if (projectIds !== null) filter.projectId = { $in: projectIds }
+    if (actor?.role === 'SITE_ENGINEER') filter.engineerId = actor.id
     return MaterialRequest.find(filter)
       .populate('projectId', 'name')
       .populate('materialId', 'name sku unit')
@@ -109,7 +113,7 @@ export class InventoryService {
     const material = await Material.findOneAndUpdate(
       filter,
       { $inc: { quantity: adjustment } },
-      { new: true },
+      { returnDocument: 'after' },
     )
     if (!material) {
       await StockMovement.deleteOne({
@@ -136,6 +140,9 @@ export class InventoryService {
       organizationId: actor.organizationId,
     })
     if (!project) throw new Error('PROJECT_NOT_FOUND')
+    if (!projectIdsContain(await visibleProjectIds(actor), input.projectId)) {
+      throw new Error('PROJECT_NOT_FOUND')
+    }
 
     const material = await Material.findOne({
       _id: input.materialId,
@@ -172,7 +179,7 @@ export class InventoryService {
         $expr: { $gte: [{ $subtract: ['$quantity', '$reserved'] }, quantity] },
       },
       { $inc: { reserved: quantity } },
-      { new: true },
+      { returnDocument: 'after' },
     )
   }
 
@@ -197,6 +204,9 @@ export class InventoryService {
       status: 'PENDING',
     })
     if (!request) throw new Error('NOT_FOUND')
+    if (!projectIdsContain(await visibleProjectIds(actor), request.projectId.toString())) {
+      throw new Error('NOT_FOUND')
+    }
 
     const historyEntry = {
       reviewerId: new mongoose.Types.ObjectId(actor.id),
@@ -237,7 +247,7 @@ export class InventoryService {
       const updated = await MaterialRequest.findOneAndUpdate(
         { _id: requestId, organizationId: request.organizationId, status: 'PENDING' },
         { $set: { status: 'APPROVED' }, $push: { approvalHistory: historyEntry } },
-        { new: true },
+        { returnDocument: 'after' },
       )
       if (!updated) {
         await StockMovement.deleteOne({
@@ -255,7 +265,7 @@ export class InventoryService {
       const updated = await MaterialRequest.findOneAndUpdate(
         { _id: requestId, organizationId: request.organizationId, status: 'PENDING' },
         { $set: { status: 'REJECTED' }, $push: { approvalHistory: historyEntry } },
-        { new: true },
+        { returnDocument: 'after' },
       )
       if (!updated) throw new Error('NOT_PENDING')
       request.status = updated.status

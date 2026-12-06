@@ -3,6 +3,7 @@ import type { AuthRequest } from '../middleware/auth.middleware.js'
 import { Contractor } from '../models/contractor.model.js'
 import { Project } from '../models/project.model.js'
 import { notificationService } from './notification.dbc.js'
+import { projectIdsContain, visibleProjectIds } from './project-access.dbc.js'
 
 export class ApprovalService {
   async reviewInvoice(
@@ -27,6 +28,9 @@ export class ApprovalService {
       (item: { id: string }) => item.id === invoiceId,
     )
     if (!invoice) throw new Error('NOT_FOUND')
+    if (!projectIdsContain(await visibleProjectIds(actor), invoice.projectId.toString())) {
+      throw new Error('NOT_FOUND')
+    }
     if (invoice.status !== 'SUBMITTED') throw new Error('NOT_PENDING')
 
     invoice.status = decision
@@ -82,6 +86,9 @@ export class ApprovalService {
     }
     const project = await Project.findOne(projectFilter)
     if (!project) throw new Error('NOT_FOUND')
+    if (!projectIdsContain(await visibleProjectIds(actor), projectId)) {
+      throw new Error('NOT_FOUND')
+    }
 
     const phase = project.phases.find(
       (item: { id: string }) => item.id === phaseId,

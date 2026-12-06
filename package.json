@@ -7,6 +7,7 @@
     "build": "npm run build --prefix rockfort_backend && npm run build --prefix rockfort_frontend",
     "test": "npm run test --prefix rockfort_backend",
     "lint": "npm run lint --prefix rockfort_backend && npm run lint --prefix rockfort_frontend",
+    "typecheck": "npm run typecheck --prefix rockfort_backend && npm run typecheck --prefix rockfort_frontend",
     "seed": "npm run seed --prefix rockfort_backend"
   }
 }

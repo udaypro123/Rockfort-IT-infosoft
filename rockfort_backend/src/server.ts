@@ -8,6 +8,7 @@ import { socketService } from './dbc/socket.dbc.js'
 import { Contractor } from './models/contractor.model.js'
 import { Project } from './models/project.model.js'
 import { Task } from './models/task.model.js'
+import { User } from './models/user.model.js'
 
 async function start() {
   await connectDB()
@@ -30,34 +31,50 @@ async function start() {
         role?: string
         sub?: string
       }
-      if (payload.organizationId && payload.role !== 'CONTRACTOR') {
-        socket.join(`organization:${payload.organizationId}`)
-      }
       const subject = typeof payload.sub === 'string' ? payload.sub : ''
+      if (!subject) throw new Error('INVALID_SUBJECT')
+      const user = await User.findById(subject).select(
+        'role organizationId isActive',
+      )
+      if (!user || !user.isActive) throw new Error('INACTIVE_USER')
+      if (payload.role && payload.role !== user.role) throw new Error('ROLE_MISMATCH')
+      if (
+        payload.organizationId
+        && payload.organizationId !== user.organizationId?.toString()
+      ) {
+        throw new Error('ORGANIZATION_MISMATCH')
+      }
+      if (user.role !== 'SUPER_ADMIN' && !user.organizationId) {
+        throw new Error('ORGANIZATION_REQUIRED')
+      }
+      const organizationId = user.organizationId?.toString()
+      if (organizationId && user.role !== 'CONTRACTOR') {
+        socket.join(`organization:${organizationId}`)
+      }
       if (subject) socket.join(`user:${subject}`)
-      if (payload.role === 'CONTRACTOR' && subject) {
+      if (user.role === 'CONTRACTOR' && subject) {
         const contractor = await Contractor.findOne({
           userId: subject,
-          organizationId: payload.organizationId,
+          organizationId,
         }).select('assignedProjects')
         for (const projectId of contractor?.assignedProjects ?? []) {
           socket.join(`project:${projectId.toString()}`)
         }
-      } else if (payload.role === 'SUPER_ADMIN') {
+      } else if (user.role === 'SUPER_ADMIN') {
         const projects = await Project.find({}).select('_id')
         for (const project of projects) {
           socket.join(`project:${project.id}`)
         }
-      } else if (subject && payload.organizationId) {
-        if (payload.role === 'PROJECT_MANAGER') {
+      } else if (subject && organizationId) {
+        if (user.role === 'PROJECT_MANAGER') {
           const projects = await Project.find({
-            organizationId: payload.organizationId,
+            organizationId,
             team: subject,
           }).select('_id')
           for (const project of projects) socket.join(`project:${project.id}`)
-        } else if (payload.role === 'SITE_ENGINEER') {
+        } else if (user.role === 'SITE_ENGINEER') {
           const tasks = await Task.find({
-            organizationId: payload.organizationId,
+            organizationId,
             assignees: subject,
           }).distinct('projectId')
           for (const projectId of tasks) socket.join(`project:${projectId.toString()}`)
