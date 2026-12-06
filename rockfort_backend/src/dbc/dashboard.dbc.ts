@@ -8,7 +8,7 @@ import mongoose from 'mongoose'
 import { Contractor } from '../models/contractor.model.js'
 
 type DashboardMilestone = {
-  status: 'PENDING' | 'COMPLETED'
+  status: 'PENDING' | 'COMPLETED' | 'REJECTED'
   dueDate?: Date
 }
 
@@ -77,9 +77,17 @@ export class DashboardService {
         ).length
       ), 0)
     ), 0)
-    const projectProgress = tasks.length
-      ? Math.round((completedTasks / tasks.length) * 100)
-      : 0
+    const allMilestones = projects.flatMap((project) =>
+      project.phases.flatMap((phase: DashboardPhase) => phase.milestones),
+    )
+    const completedMilestones = allMilestones.filter(
+      (milestone) => milestone.status === 'COMPLETED',
+    ).length
+    const projectProgress = allMilestones.length
+      ? Math.round((completedMilestones / allMilestones.length) * 100)
+      : tasks.length
+        ? Math.round((completedTasks / tasks.length) * 100)
+        : 0
 
     return {
       summary: {

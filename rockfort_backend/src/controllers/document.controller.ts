@@ -56,6 +56,32 @@ export async function uploadDocument(req: AuthRequest, res: Response) {
     return res.status(400).json({ message: 'Invalid document category' })
   }
 
+  const absolutePath = path.resolve(env.UPLOAD_DIRECTORY, req.file.filename)
+  const handle = fs.openSync(absolutePath, 'r')
+  const signature = Buffer.alloc(12)
+  fs.readSync(handle, signature, 0, signature.length, 0)
+  fs.closeSync(handle)
+  const matchesPdf = signature.subarray(0, 5).toString() === '%PDF-'
+  const matchesJpeg = signature[0] === 0xff && signature[1] === 0xd8 && signature[2] === 0xff
+  const matchesPng = signature.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+  const matchesWebp = signature.subarray(0, 4).toString() === 'RIFF' && signature.subarray(8, 12).toString() === 'WEBP'
+  const matchesOle = signature.subarray(0, 8).equals(Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]))
+  const matchesZip = signature.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]))
+  if (
+    (req.file.mimetype === 'application/pdf' && !matchesPdf)
+    || (req.file.mimetype === 'image/jpeg' && !matchesJpeg)
+    || (req.file.mimetype === 'image/png' && !matchesPng)
+    || (req.file.mimetype === 'image/webp' && !matchesWebp)
+    || (req.file.mimetype === 'application/msword' && !matchesOle)
+    || (
+      req.file.mimetype.startsWith('application/vnd.openxmlformats')
+      && !matchesZip
+    )
+  ) {
+    fs.unlinkSync(absolutePath)
+    return res.status(400).json({ message: 'File content does not match the declared type' })
+  }
+
   try {
     const document = await documentService.createDocument(
       req.user,

@@ -3,7 +3,7 @@ export const PROJECT_STATUSES = ['PLANNING', 'ACTIVE', 'ON_HOLD', 'COMPLETED'];
 const milestoneSchema = new mongoose.Schema({
     name: { type: String, required: true, trim: true },
     dueDate: { type: Date },
-    status: { type: String, enum: ['PENDING', 'COMPLETED'], default: 'PENDING' },
+    status: { type: String, enum: ['PENDING', 'COMPLETED', 'REJECTED'], default: 'PENDING' },
     approvalHistory: [{
             reviewerId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
             decision: { type: String, enum: ['APPROVED', 'REJECTED'], required: true },

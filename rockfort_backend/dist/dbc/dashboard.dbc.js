@@ -53,9 +53,13 @@ export class DashboardService {
         const delayedMilestones = projects.reduce((total, project) => (total + project.phases.reduce((phaseTotal, phase) => (phaseTotal + phase.milestones.filter((milestone) => milestone.status !== 'COMPLETED'
             && milestone.dueDate
             && milestone.dueDate.getTime() < now).length), 0)), 0);
-        const projectProgress = tasks.length
-            ? Math.round((completedTasks / tasks.length) * 100)
-            : 0;
+        const allMilestones = projects.flatMap((project) => project.phases.flatMap((phase) => phase.milestones));
+        const completedMilestones = allMilestones.filter((milestone) => milestone.status === 'COMPLETED').length;
+        const projectProgress = allMilestones.length
+            ? Math.round((completedMilestones / allMilestones.length) * 100)
+            : tasks.length
+                ? Math.round((completedTasks / tasks.length) * 100)
+                : 0;
         return {
             summary: {
                 totalProjects: projects.length,

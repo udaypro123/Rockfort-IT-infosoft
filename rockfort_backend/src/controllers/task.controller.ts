@@ -114,16 +114,21 @@ export async function addTask(req: AuthRequest, res: Response) {
 export async function changeTaskStatus(req: AuthRequest, res: Response) {
   const status = getStatusInput(req.body)
   if (!status) return res.status(400).json({ message: 'Invalid task status' })
+  const expectedUpdatedAt =
+    isRecord(req.body) && typeof req.body.expectedUpdatedAt === 'string'
+      ? req.body.expectedUpdatedAt
+      : undefined
 
   try {
     const taskId = typeof req.params.id === 'string' ? req.params.id : ''
-    const task = await taskService.updateTaskStatus(req.user, taskId, status)
+    const task = await taskService.updateTaskStatus(req.user, taskId, status, expectedUpdatedAt)
     return res.status(200).json({ task })
   } catch (error) {
     if (error instanceof Error) {
       if (error.message === 'NOT_FOUND') return res.status(404).json({ message: 'Task not found' })
       if (error.message === 'FORBIDDEN_TASK') return res.status(403).json({ message: 'Task is not assigned to this user' })
       if (error.message === 'DEPENDENCIES_NOT_COMPLETE') return res.status(409).json({ message: 'Complete prerequisite tasks before completing this task' })
+      if (error.message === 'TASK_CONFLICT') return res.status(409).json({ message: 'Task changed since it was loaded; refresh and retry' })
     }
     return res.status(500).json({ message: 'Could not update task' })
   }

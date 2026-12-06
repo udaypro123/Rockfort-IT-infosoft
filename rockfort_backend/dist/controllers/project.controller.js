@@ -34,7 +34,7 @@ function getPhase(value) {
 function getProjectInput(body) {
     if (!isRecord(body))
         return null;
-    const { name, location, description, budget, startDate, expectedCompletionDate, team, status, phases, } = body;
+    const { organizationId, name, location, description, budget, startDate, expectedCompletionDate, team, status, phases, } = body;
     const parsedBudget = budget === undefined ? undefined : coerceNumber(budget);
     if (!isString(name, 2, 160)
         || !isString(location, 2, 160)
@@ -66,6 +66,7 @@ function getProjectInput(body) {
         parsedPhases.push(parsedPhase);
     }
     return {
+        organizationId: typeof organizationId === 'string' ? organizationId.trim() : undefined,
         name: name.trim(),
         location: location.trim(),
         description: description?.trim(),
@@ -196,6 +197,9 @@ export async function addProject(req, res) {
     }
     catch (error) {
         if (error instanceof Error) {
+            if (error.message === 'INVALID_PROJECT_DATES') {
+                return res.status(400).json({ message: 'Expected completion date must be on or after the start date' });
+            }
             if (error.message === 'TEAM_OUTSIDE_ORGANIZATION') {
                 return res.status(400).json({ message: 'One or more team members belong to another organization' });
             }
@@ -216,6 +220,9 @@ export async function updateProject(req, res) {
         return res.status(200).json({ project });
     }
     catch (error) {
+        if (error instanceof Error && error.message === 'INVALID_PROJECT_DATES') {
+            return res.status(400).json({ message: 'Expected completion date must be on or after the start date' });
+        }
         if (error instanceof Error && error.message === 'NOT_FOUND') {
             return res.status(404).json({ message: 'Project not found' });
         }

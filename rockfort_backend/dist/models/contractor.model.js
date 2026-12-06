@@ -30,7 +30,7 @@ const contractorSchema = new mongoose.Schema({
     progress: { type: [progressSchema], default: [] },
     invoices: { type: [invoiceSchema], default: [] },
 }, { timestamps: true });
-contractorSchema.index({ organizationId: 1, userId: 1 });
+contractorSchema.index({ organizationId: 1, userId: 1 }, { unique: true });
 contractorSchema.index({ organizationId: 1, companyName: 1 });
 contractorSchema.index({ organizationId: 1, specialization: 1 });
 export const Contractor = mongoose.models.Contractor ||

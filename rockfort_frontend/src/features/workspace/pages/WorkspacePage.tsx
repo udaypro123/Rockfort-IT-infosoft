@@ -1,5 +1,4 @@
 import axios from 'axios'
-import { io } from 'socket.io-client'
 import {
   Bell,
   Building2,
@@ -41,6 +40,7 @@ import {
 import { NAV_ITEMS, ROLE_LABELS } from '../navigation'
 import ThemeSelector from '../../../components/theme/ThemeSelector'
 import '../styles/workspace.css'
+import { useWorkspaceSocket } from '../hooks/useWorkspaceSocket'
 
 export default function WorkspacePage({
   initialUser,
@@ -159,45 +159,15 @@ export default function WorkspacePage({
       .catch(() => setActivity([]))
   }, [user, projectFilter])
 
-  useEffect(() => {
-    if (!token) return
-    const socket = io(import.meta.env.VITE_SOCKET_URL || 'http://localhost:5000', {
-      auth: { token },
-      transports: ['websocket'],
-      reconnection: true,
-      reconnectionAttempts: 10,
-    })
-    socket.on('task.status.changed', () => {
-      void api
-        .get<{ tasks: TaskRecord[] }>(
-          `/tasks${projectFilter ? `?projectId=${projectFilter}` : ''}`,
-        )
-        .then((response) => setTasks(response.data.tasks))
-    })
-    socket.on('task.comment.added', () => {
-      void api
-        .get<{ tasks: TaskRecord[] }>(
-          `/tasks${projectFilter ? `?projectId=${projectFilter}` : ''}`,
-        )
-        .then((response) => setTasks(response.data.tasks))
-    })
-    socket.on('project.created', () => {
-      void api
-        .get<{ projects: ProjectRecord[] }>('/projects')
-        .then((response) => setProjects(response.data.projects))
-    })
-    socket.on('notification.created', (notification: NotificationRecord) => {
-      setNotifications((current) => [notification, ...current])
-    })
-    socket.on('activity.created', () => {
-      void api
-        .get<{ activity: ActivityRecord[] }>('/notifications/activity')
-        .then((response) => setActivity(response.data.activity))
-    })
-    return () => {
-      socket.disconnect()
-    }
-  }, [token, projectFilter])
+  useWorkspaceSocket({
+    token,
+    projectFilter,
+    onTasks: setTasks,
+    onProjects: setProjects,
+    onNotification: (notification) =>
+      setNotifications((current) => [notification, ...current]),
+    onActivity: setActivity,
+  })
 
   useEffect(() => {
     if (!user || activeNav !== 'Documents' || !projectFilter) {

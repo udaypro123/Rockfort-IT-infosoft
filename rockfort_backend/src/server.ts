@@ -6,6 +6,8 @@ import { connectDB, disconnectDatabase } from './db/index.js'
 import jwt from 'jsonwebtoken'
 import { socketService } from './dbc/socket.dbc.js'
 import { Contractor } from './models/contractor.model.js'
+import { Project } from './models/project.model.js'
+import { Task } from './models/task.model.js'
 
 async function start() {
   await connectDB()
@@ -40,6 +42,25 @@ async function start() {
         }).select('assignedProjects')
         for (const projectId of contractor?.assignedProjects ?? []) {
           socket.join(`project:${projectId.toString()}`)
+        }
+      } else if (payload.role === 'SUPER_ADMIN') {
+        const projects = await Project.find({}).select('_id')
+        for (const project of projects) {
+          socket.join(`project:${project.id}`)
+        }
+      } else if (subject && payload.organizationId) {
+        if (payload.role === 'PROJECT_MANAGER') {
+          const projects = await Project.find({
+            organizationId: payload.organizationId,
+            team: subject,
+          }).select('_id')
+          for (const project of projects) socket.join(`project:${project.id}`)
+        } else if (payload.role === 'SITE_ENGINEER') {
+          const tasks = await Task.find({
+            organizationId: payload.organizationId,
+            assignees: subject,
+          }).distinct('projectId')
+          for (const projectId of tasks) socket.join(`project:${projectId.toString()}`)
         }
       }
     } catch {

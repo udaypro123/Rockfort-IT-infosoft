@@ -4,14 +4,17 @@ import { Project } from '../models/project.model.js';
 import { notificationService } from './notification.dbc.js';
 export class ApprovalService {
     async reviewInvoice(actor, invoiceId, decision, comment = '') {
-        if (!actor?.organizationId)
-            throw new Error('ORGANIZATION_REQUIRED');
         if (!mongoose.isValidObjectId(invoiceId))
             throw new Error('NOT_FOUND');
-        const contractor = await Contractor.findOne({
-            organizationId: actor.organizationId,
+        const contractorFilter = {
             'invoices._id': invoiceId,
-        });
+        };
+        if (actor?.role !== 'SUPER_ADMIN') {
+            if (!actor?.organizationId)
+                throw new Error('ORGANIZATION_REQUIRED');
+            contractorFilter.organizationId = actor.organizationId;
+        }
+        const contractor = await Contractor.findOne(contractorFilter);
         if (!contractor)
             throw new Error('NOT_FOUND');
         const invoice = contractor.invoices.find((item) => item.id === invoiceId);
@@ -27,9 +30,12 @@ export class ApprovalService {
             reviewedAt: new Date(),
         });
         await contractor.save();
-        await notificationService.createActivity(actor.id, actor.organizationId, `INVOICE_${decision}`, 'Invoice', invoiceId, { decision, comment });
+        const invoiceOrganizationId = contractor.organizationId?.toString()
+            ?? actor?.organizationId
+            ?? '';
+        await notificationService.createActivity(actor.id, invoiceOrganizationId, `INVOICE_${decision}`, 'Invoice', invoiceId, { decision, comment });
         await notificationService.createNotification({
-            organizationId: actor.organizationId,
+            organizationId: invoiceOrganizationId,
             recipientId: contractor.userId.toString(),
             type: 'APPROVAL',
             title: `Invoice ${decision.toLowerCase()}`,
@@ -40,15 +46,18 @@ export class ApprovalService {
         return invoice;
     }
     async reviewMilestone(actor, projectId, phaseId, milestoneId, decision, comment = '') {
-        if (!actor?.organizationId)
-            throw new Error('ORGANIZATION_REQUIRED');
         if (![projectId, phaseId, milestoneId].every((id) => mongoose.isValidObjectId(id))) {
             throw new Error('NOT_FOUND');
         }
-        const project = await Project.findOne({
+        const projectFilter = {
             _id: projectId,
-            organizationId: actor.organizationId,
-        });
+        };
+        if (actor?.role !== 'SUPER_ADMIN') {
+            if (!actor?.organizationId)
+                throw new Error('ORGANIZATION_REQUIRED');
+            projectFilter.organizationId = actor.organizationId;
+        }
+        const project = await Project.findOne(projectFilter);
         if (!project)
             throw new Error('NOT_FOUND');
         const phase = project.phases.find((item) => item.id === phaseId);
@@ -57,9 +66,9 @@ export class ApprovalService {
         const milestone = phase.milestones.find((item) => item.id === milestoneId);
         if (!milestone)
             throw new Error('NOT_FOUND');
-        if (milestone.status === 'COMPLETED')
+        if (milestone.status !== 'PENDING')
             throw new Error('NOT_PENDING');
-        milestone.status = decision === 'APPROVED' ? 'COMPLETED' : 'PENDING';
+        milestone.status = decision === 'APPROVED' ? 'COMPLETED' : 'REJECTED';
         milestone.approvalHistory.push({
             reviewerId: new mongoose.Types.ObjectId(actor.id),
             decision,
@@ -67,7 +76,7 @@ export class ApprovalService {
             reviewedAt: new Date(),
         });
         await project.save();
-        await notificationService.createActivity(actor.id, actor.organizationId, `MILESTONE_${decision}`, 'Milestone', milestoneId, { projectId, phaseId, decision, comment });
+        await notificationService.createActivity(actor.id, project.organizationId.toString(), `MILESTONE_${decision}`, 'Milestone', milestoneId, { projectId, phaseId, decision, comment });
         return milestone;
     }
 }

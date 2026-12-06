@@ -109,6 +109,9 @@ export async function adjustMaterial(req: AuthRequest, res: Response) {
     )
     return res.status(200).json({ material })
   } catch (error) {
+    if (error instanceof Error && (error.message === 'NOT_PENDING' || error.message === 'FORBIDDEN')) {
+      return res.status(409).json({ message: 'Material request is no longer pending or you cannot review it' })
+    }
     if (error instanceof Error && error.message === 'INSUFFICIENT_STOCK') {
       return res.status(409).json({ message: 'Stock adjustment would create negative inventory' })
     }

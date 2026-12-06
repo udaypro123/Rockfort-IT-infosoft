@@ -11,13 +11,16 @@ export class ApprovalService {
     decision: 'APPROVED' | 'REJECTED',
     comment = '',
   ) {
-    if (!actor?.organizationId) throw new Error('ORGANIZATION_REQUIRED')
     if (!mongoose.isValidObjectId(invoiceId)) throw new Error('NOT_FOUND')
 
-    const contractor = await Contractor.findOne({
-      organizationId: actor.organizationId,
+    const contractorFilter: Record<string, unknown> = {
       'invoices._id': invoiceId,
-    })
+    }
+    if (actor?.role !== 'SUPER_ADMIN') {
+      if (!actor?.organizationId) throw new Error('ORGANIZATION_REQUIRED')
+      contractorFilter.organizationId = actor.organizationId
+    }
+    const contractor = await Contractor.findOne(contractorFilter)
     if (!contractor) throw new Error('NOT_FOUND')
 
     const invoice = contractor.invoices.find(
@@ -34,16 +37,20 @@ export class ApprovalService {
       reviewedAt: new Date(),
     })
     await contractor.save()
+    const invoiceOrganizationId =
+      contractor.organizationId?.toString()
+      ?? actor?.organizationId
+      ?? ''
     await notificationService.createActivity(
       actor.id,
-      actor.organizationId,
+      invoiceOrganizationId,
       `INVOICE_${decision}`,
       'Invoice',
       invoiceId,
       { decision, comment },
     )
     await notificationService.createNotification({
-      organizationId: actor.organizationId,
+      organizationId: invoiceOrganizationId,
       recipientId: contractor.userId.toString(),
       type: 'APPROVAL',
       title: `Invoice ${decision.toLowerCase()}`,
@@ -62,15 +69,18 @@ export class ApprovalService {
     decision: 'APPROVED' | 'REJECTED',
     comment = '',
   ) {
-    if (!actor?.organizationId) throw new Error('ORGANIZATION_REQUIRED')
     if (![projectId, phaseId, milestoneId].every((id) => mongoose.isValidObjectId(id))) {
       throw new Error('NOT_FOUND')
     }
 
-    const project = await Project.findOne({
+    const projectFilter: Record<string, unknown> = {
       _id: projectId,
-      organizationId: actor.organizationId,
-    })
+    }
+    if (actor?.role !== 'SUPER_ADMIN') {
+      if (!actor?.organizationId) throw new Error('ORGANIZATION_REQUIRED')
+      projectFilter.organizationId = actor.organizationId
+    }
+    const project = await Project.findOne(projectFilter)
     if (!project) throw new Error('NOT_FOUND')
 
     const phase = project.phases.find(
@@ -81,9 +91,9 @@ export class ApprovalService {
       (item: { id: string }) => item.id === milestoneId,
     )
     if (!milestone) throw new Error('NOT_FOUND')
-    if (milestone.status === 'COMPLETED') throw new Error('NOT_PENDING')
+    if (milestone.status !== 'PENDING') throw new Error('NOT_PENDING')
 
-    milestone.status = decision === 'APPROVED' ? 'COMPLETED' : 'PENDING'
+    milestone.status = decision === 'APPROVED' ? 'COMPLETED' : 'REJECTED'
     milestone.approvalHistory.push({
       reviewerId: new mongoose.Types.ObjectId(actor.id),
       decision,
@@ -93,7 +103,7 @@ export class ApprovalService {
     await project.save()
     await notificationService.createActivity(
       actor.id,
-      actor.organizationId,
+      project.organizationId.toString(),
       `MILESTONE_${decision}`,
       'Milestone',
       milestoneId,

@@ -38,6 +38,7 @@ function getPhase(value: unknown): PhaseInput | null {
 function getProjectInput(body: unknown): ProjectInput | null {
   if (!isRecord(body)) return null
   const {
+    organizationId,
     name,
     location,
     description,
@@ -80,6 +81,7 @@ function getProjectInput(body: unknown): ProjectInput | null {
   }
 
   return {
+    organizationId: typeof organizationId === 'string' ? organizationId.trim() : undefined,
     name: name.trim(),
     location: location.trim(),
     description: description?.trim(),
@@ -222,6 +224,9 @@ export async function addProject(req: AuthRequest, res: Response) {
     return res.status(201).json({ project })
   } catch (error) {
     if (error instanceof Error) {
+      if (error.message === 'INVALID_PROJECT_DATES') {
+        return res.status(400).json({ message: 'Expected completion date must be on or after the start date' })
+      }
       if (error.message === 'TEAM_OUTSIDE_ORGANIZATION') {
         return res.status(400).json({ message: 'One or more team members belong to another organization' })
       }
@@ -241,6 +246,9 @@ export async function updateProject(req: AuthRequest, res: Response) {
     const project = await projectService.updateProject(req.user, projectId, input)
     return res.status(200).json({ project })
   } catch (error) {
+    if (error instanceof Error && error.message === 'INVALID_PROJECT_DATES') {
+      return res.status(400).json({ message: 'Expected completion date must be on or after the start date' })
+    }
     if (error instanceof Error && error.message === 'NOT_FOUND') {
       return res.status(404).json({ message: 'Project not found' })
     }

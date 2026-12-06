@@ -57,7 +57,10 @@ async function seed() {
     ] as const
     for (let roleIndex = 0; roleIndex < roleNames.length; roleIndex++) {
       const [name, role] = roleNames[roleIndex]
-      for (let count = 0; count < 2; count++) {
+      const roleCount = role === 'CONTRACTOR'
+        ? (organizationIndex === 2 ? 6 : 7)
+        : 2
+      for (let count = 0; count < roleCount; count++) {
         users.push({
           name: `${name} ${organizationIndex + 1}-${count + 1}`,
           email: `user${userIndex++}@rockfort.local`,
@@ -124,9 +127,12 @@ async function seed() {
   for (let contractorIndex = 0; contractorIndex < 20; contractorIndex++) {
     const organization = organizations[contractorIndex % organizations.length]
     const organizationUsers = usersByOrganization.get(organization.id) ?? []
-    const contractorUser = organizationUsers.find(
+    const contractorUsers = organizationUsers.filter(
       (user) => user.role === 'CONTRACTOR',
     )
+    const contractorUser = contractorUsers[
+      Math.floor(contractorIndex / organizations.length) % contractorUsers.length
+    ]
     if (!contractorUser) continue
     const assignedProject = createdProjects.find(
       (project) => project.organizationId.toString() === organization.id,

@@ -145,12 +145,19 @@ export class TaskService {
         }
         return created;
     }
-    async updateTaskStatus(actor, taskId, status) {
+    async updateTaskStatus(actor, taskId, status, expectedUpdatedAt) {
         if (!mongoose.isValidObjectId(taskId))
             throw new Error('NOT_FOUND');
         const task = await Task.findOne({ _id: taskId, ...scope(actor) });
         if (!task)
             throw new Error('NOT_FOUND');
+        if (expectedUpdatedAt) {
+            const expected = new Date(expectedUpdatedAt);
+            if (Number.isNaN(expected.getTime())
+                || task.updatedAt?.getTime() !== expected.getTime()) {
+                throw new Error('TASK_CONFLICT');
+            }
+        }
         if (actor?.role === 'CONTRACTOR') {
             const isAssignee = task.assignees.some((id) => id.toString() === actor.id);
             if (!isAssignee)

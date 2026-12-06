@@ -78,11 +78,25 @@ export class ProjectService {
         if (!actor)
             throw new Error('UNAUTHORIZED');
         if (actor.role === 'SUPER_ADMIN') {
-            throw new Error('SUPER_ADMIN_ORGANIZATION_REQUIRED');
+            if (!input.organizationId || !mongoose.isValidObjectId(input.organizationId)) {
+                throw new Error('SUPER_ADMIN_ORGANIZATION_REQUIRED');
+            }
         }
-        if (!actor.organizationId)
+        const organizationIdValue = actor.role === 'SUPER_ADMIN'
+            ? input.organizationId
+            : actor.organizationId;
+        if (!organizationIdValue)
             throw new Error('ORGANIZATION_REQUIRED');
-        const organizationId = new mongoose.Types.ObjectId(actor.organizationId);
+        const organizationId = new mongoose.Types.ObjectId(organizationIdValue);
+        if (!actor.organizationId && actor.role !== 'SUPER_ADMIN')
+            throw new Error('ORGANIZATION_REQUIRED');
+        const startDate = new Date(input.startDate);
+        const expectedCompletionDate = new Date(input.expectedCompletionDate);
+        if (Number.isNaN(startDate.getTime())
+            || Number.isNaN(expectedCompletionDate.getTime())
+            || expectedCompletionDate < startDate) {
+            throw new Error('INVALID_PROJECT_DATES');
+        }
         const team = input.team ?? [];
         if (team.length) {
             const validTeamUsers = await User.countDocuments({
@@ -130,23 +144,34 @@ export class ProjectService {
         return project;
     }
     async updateProject(actor, projectId, input) {
+        if (!actor)
+            throw new Error('UNAUTHORIZED');
         if (!mongoose.isValidObjectId(projectId))
             throw new Error('NOT_FOUND');
-        if (!actor?.organizationId)
-            throw new Error('ORGANIZATION_REQUIRED');
         const project = await Project.findOne({
             _id: projectId,
-            organizationId: actor.organizationId,
+            ...organizationFilter(actor),
         });
         if (!project)
             throw new Error('NOT_FOUND');
         if (input.team?.length) {
             const validTeamUsers = await User.countDocuments({
                 _id: { $in: input.team },
-                organizationId: actor.organizationId,
+                organizationId: project.organizationId,
             });
             if (validTeamUsers !== input.team.length)
                 throw new Error('TEAM_OUTSIDE_ORGANIZATION');
+        }
+        const nextStartDate = input.startDate !== undefined
+            ? new Date(input.startDate)
+            : project.startDate;
+        const nextCompletionDate = input.expectedCompletionDate !== undefined
+            ? new Date(input.expectedCompletionDate)
+            : project.expectedCompletionDate;
+        if (Number.isNaN(nextStartDate.getTime())
+            || Number.isNaN(nextCompletionDate.getTime())
+            || nextCompletionDate < nextStartDate) {
+            throw new Error('INVALID_PROJECT_DATES');
         }
         if (input.name !== undefined)
             project.name = input.name;
@@ -176,30 +201,31 @@ export class ProjectService {
             }));
         }
         await project.save();
-        await notificationService.createActivity(actor.id, actor.organizationId, 'PROJECT_UPDATED', 'Project', project.id, { status: project.status });
+        await notificationService.createActivity(actor.id, project.organizationId.toString(), 'PROJECT_UPDATED', 'Project', project.id, { status: project.status });
         socketService.emitToProject(project.id.toString(), 'project.updated', {
             projectId: project.id,
         });
         return project;
     }
     async deleteProject(actor, projectId) {
+        if (!actor)
+            throw new Error('UNAUTHORIZED');
         if (!mongoose.isValidObjectId(projectId))
             throw new Error('NOT_FOUND');
-        if (!actor?.organizationId)
-            throw new Error('ORGANIZATION_REQUIRED');
         const project = await Project.findOneAndDelete({
             _id: projectId,
-            organizationId: actor.organizationId,
+            ...organizationFilter(actor),
         });
         if (!project)
             throw new Error('NOT_FOUND');
+        const projectOrganizationId = project.organizationId.toString();
         await Promise.all([
-            Task.deleteMany({ organizationId: actor.organizationId, projectId: projectId }),
-            Expense.deleteMany({ organizationId: actor.organizationId, projectId: projectId }),
-            MaterialRequest.deleteMany({ organizationId: actor.organizationId, projectId: projectId }),
-            Contractor.updateMany({ organizationId: actor.organizationId }, { $pull: { assignedProjects: projectId, agreedCosts: { projectId } } }),
+            Task.deleteMany({ organizationId: projectOrganizationId, projectId: projectId }),
+            Expense.deleteMany({ organizationId: projectOrganizationId, projectId: projectId }),
+            MaterialRequest.deleteMany({ organizationId: projectOrganizationId, projectId: projectId }),
+            Contractor.updateMany({ organizationId: projectOrganizationId }, { $pull: { assignedProjects: projectId, agreedCosts: { projectId } } }),
         ]);
-        await notificationService.createActivity(actor.id, actor.organizationId, 'PROJECT_DELETED', 'Project', projectId);
+        await notificationService.createActivity(actor.id, projectOrganizationId, 'PROJECT_DELETED', 'Project', projectId);
         return { deleted: true };
     }
 }

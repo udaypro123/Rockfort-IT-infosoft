@@ -183,10 +183,20 @@ export class TaskService {
     actor: AuthRequest['user'],
     taskId: string,
     status: 'TODO' | 'IN_PROGRESS' | 'REVIEW' | 'DONE',
+    expectedUpdatedAt?: string,
   ) {
     if (!mongoose.isValidObjectId(taskId)) throw new Error('NOT_FOUND')
     const task = await Task.findOne({ _id: taskId, ...scope(actor) })
     if (!task) throw new Error('NOT_FOUND')
+    if (expectedUpdatedAt) {
+      const expected = new Date(expectedUpdatedAt)
+      if (
+        Number.isNaN(expected.getTime())
+        || task.updatedAt?.getTime() !== expected.getTime()
+      ) {
+        throw new Error('TASK_CONFLICT')
+      }
+    }
     if (actor?.role === 'CONTRACTOR') {
       const isAssignee = task.assignees.some(
         (id: { toString(): string }) => id.toString() === actor.id,

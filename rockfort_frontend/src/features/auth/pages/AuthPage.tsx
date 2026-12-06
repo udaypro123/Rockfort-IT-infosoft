@@ -2,19 +2,13 @@ import axios from 'axios'
 import { ArrowLeft, ArrowRight, Building2, CheckCircle2, Eye, EyeOff, HardHat, ShieldCheck } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
-import { api } from '../../../shared/api/client'
-import type { CurrentUser } from '../../../shared/types'
+import {
+  login,
+  register,
+  requestPasswordReset as requestPasswordResetApi,
+  resetPassword as resetPasswordApi,
+} from '../api'
 import './auth.css'
-
-type AuthResponse = {
-  token: string
-  user: CurrentUser
-}
-
-type PasswordResetResponse = {
-  message: string
-  demoOtp?: string
-}
 
 export default function AuthPage() {
   const isSignup = useLocation().pathname === '/signup'
@@ -57,11 +51,15 @@ export default function AuthPage() {
         }
 
     try {
-      const response = await api.post<AuthResponse>(
-        isSignup ? '/auth/register' : '/auth/login',
-        body,
-      )
-      localStorage.setItem('rockfort_token', response.data.token)
+      const response = isSignup
+        ? await register({
+            organizationName: String(body.organizationName),
+            name: String(body.name),
+            email: String(body.email),
+            password: String(body.password),
+          })
+        : await login(String(body.email), String(body.password))
+      localStorage.setItem('rockfort_token', response.token)
       navigate('/dashboard', { replace: true })
     } catch (requestError) {
       setError(
@@ -81,13 +79,10 @@ export default function AuthPage() {
     setIsResetSubmitting(true)
 
     try {
-      const response = await api.post<PasswordResetResponse>(
-        '/auth/forgot-password',
-        { email: resetEmail },
-      )
-      setResetMessage(response.data.message)
-      if (response.data.demoOtp) {
-        setDemoOtp(response.data.demoOtp)
+      const response = await requestPasswordResetApi(resetEmail)
+      setResetMessage(response.message)
+      if (response.demoOtp) {
+        setDemoOtp(response.demoOtp)
         setResetStep('verify')
       }
     } catch (requestError) {
@@ -107,11 +102,8 @@ export default function AuthPage() {
     setIsResetSubmitting(true)
 
     try {
-      const response = await api.post<{ message: string }>(
-        '/auth/reset-password',
-        { email: resetEmail, otp: resetOtp, password: resetPassword },
-      )
-      setPasswordResetSuccess(response.data.message + '. Sign in with your new password.')
+      const response = await resetPasswordApi(resetEmail, resetOtp, resetPassword)
+      setPasswordResetSuccess(response.message + '. Sign in with your new password.')
       setEmail(resetEmail)
       setIsForgotPassword(false)
       setResetOtp('')

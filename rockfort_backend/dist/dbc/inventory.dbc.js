@@ -140,6 +140,14 @@ export class InventoryService {
     async reviewMaterialRequest(actor, requestId, decision, comment = '') {
         if (!mongoose.isValidObjectId(requestId))
             throw new Error('NOT_FOUND');
+        if (!actor?.role || ![
+            'SUPER_ADMIN',
+            'ORGANIZATION_ADMIN',
+            'SUB_ORGANIZATION_ADMIN',
+            'PROJECT_MANAGER',
+        ].includes(actor.role)) {
+            throw new Error('FORBIDDEN');
+        }
         const request = await MaterialRequest.findOne({
             _id: requestId,
             ...scope(actor),
@@ -147,19 +155,51 @@ export class InventoryService {
         });
         if (!request)
             throw new Error('NOT_FOUND');
+        const historyEntry = {
+            reviewerId: new mongoose.Types.ObjectId(actor.id),
+            decision,
+            comment,
+            reviewedAt: new Date(),
+        };
         if (decision === 'APPROVED') {
             const material = await this.reserveInventoryAtomically(request.materialId.toString(), request.organizationId.toString(), request.quantity);
             if (!material)
                 throw new Error('INSUFFICIENT_STOCK');
+            const movementKey = `material-request:${request.id}:approved`;
+            try {
+                await StockMovement.create({
+                    organizationId: request.organizationId,
+                    materialId: request.materialId,
+                    actorId: actor.id,
+                    type: 'RESERVATION',
+                    quantity: request.quantity,
+                    idempotencyKey: movementKey,
+                });
+            }
+            catch (error) {
+                await Material.findOneAndUpdate({ _id: request.materialId, organizationId: request.organizationId }, { $inc: { reserved: -request.quantity } });
+                if (error instanceof mongoose.mongo.MongoServerError && error.code === 11000) {
+                    throw new Error('NOT_PENDING', { cause: error });
+                }
+                throw error;
+            }
+            const updated = await MaterialRequest.findOneAndUpdate({ _id: requestId, organizationId: request.organizationId, status: 'PENDING' }, { $set: { status: 'APPROVED' }, $push: { approvalHistory: historyEntry } }, { new: true });
+            if (!updated) {
+                await StockMovement.deleteOne({
+                    organizationId: request.organizationId,
+                    idempotencyKey: movementKey,
+                });
+                await Material.findOneAndUpdate({ _id: request.materialId, organizationId: request.organizationId }, { $inc: { reserved: -request.quantity } });
+                throw new Error('NOT_PENDING');
+            }
+            request.status = updated.status;
         }
-        request.status = decision;
-        request.approvalHistory.push({
-            reviewerId: new mongoose.Types.ObjectId(actor?.id),
-            decision,
-            comment,
-            reviewedAt: new Date(),
-        });
-        await request.save();
+        else {
+            const updated = await MaterialRequest.findOneAndUpdate({ _id: requestId, organizationId: request.organizationId, status: 'PENDING' }, { $set: { status: 'REJECTED' }, $push: { approvalHistory: historyEntry } }, { new: true });
+            if (!updated)
+                throw new Error('NOT_PENDING');
+            request.status = updated.status;
+        }
         await notificationService.createActivity(actor?.id ?? '', request.organizationId.toString(), `MATERIAL_REQUEST_${decision}`, 'MaterialRequest', request.id, { decision });
         await notificationService.createNotification({
             organizationId: request.organizationId.toString(),
