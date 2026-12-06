@@ -1,0 +1,12 @@
+{
+  "name": "rockfort-construction-site",
+  "private": true,
+  "scripts": {
+    "dev:backend": "npm run dev --prefix rockfort_backend",
+    "dev:frontend": "npm run dev --prefix rockfort_frontend",
+    "build": "npm run build --prefix rockfort_backend && npm run build --prefix rockfort_frontend",
+    "test": "npm run test --prefix rockfort_backend",
+    "lint": "npm run lint --prefix rockfort_backend && npm run lint --prefix rockfort_frontend",
+    "seed": "npm run seed --prefix rockfort_backend"
+  }
+}

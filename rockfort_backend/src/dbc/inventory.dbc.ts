@@ -1,0 +1,231 @@
+import mongoose from 'mongoose'
+import type { AuthRequest } from '../middleware/auth.middleware.js'
+import { Material } from '../models/inventory.model.js'
+import { MaterialRequest } from '../models/material-request.model.js'
+import { Project } from '../models/project.model.js'
+import { notificationService } from './notification.dbc.js'
+import { StockMovement } from '../models/stock-movement.model.js'
+
+function scope(actor: AuthRequest['user']) {
+  if (!actor) throw new Error('UNAUTHORIZED')
+  return actor.role === 'SUPER_ADMIN'
+    ? {}
+    : { organizationId: actor.organizationId }
+}
+
+export class InventoryService {
+  async listMaterials(
+    actor: AuthRequest['user'],
+    options: {
+      search?: string
+      sortBy?: string
+      sortOrder?: 'asc' | 'desc'
+      page?: number
+      limit?: number
+    } = {},
+  ) {
+    const filter: Record<string, unknown> = scope(actor)
+    if (options.search) {
+      filter.$or = [
+        { name: { $regex: options.search, $options: 'i' } },
+        { sku: { $regex: options.search, $options: 'i' } },
+        { unit: { $regex: options.search, $options: 'i' } },
+      ]
+    }
+    const page = Math.max(1, options.page ?? 1)
+    const limit = Math.min(100, Math.max(1, options.limit ?? 20))
+    const sortField =
+      options.sortBy === 'quantity' ||
+      options.sortBy === 'sku'
+        ? options.sortBy
+        : 'name'
+    const sort = { [sortField]: options.sortOrder === 'desc' ? -1 : 1 }
+    const [materials, total] = await Promise.all([
+      Material.find(filter)
+        .sort(sort as never)
+        .skip((page - 1) * limit)
+        .limit(limit),
+      Material.countDocuments(filter),
+    ])
+    return { materials, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } }
+  }
+
+  async listMaterialRequests(actor: AuthRequest['user']) {
+    const filter = actor?.role === 'SUPER_ADMIN'
+      ? {}
+      : { organizationId: actor?.organizationId }
+    return MaterialRequest.find(filter)
+      .populate('projectId', 'name')
+      .populate('materialId', 'name sku unit')
+      .sort({ createdAt: -1 })
+  }
+
+  async createMaterial(
+    actor: AuthRequest['user'],
+    input: { name: string; sku: string; unit: string; quantity: number },
+  ) {
+    if (!actor?.organizationId) throw new Error('ORGANIZATION_REQUIRED')
+    return Material.create({ ...input, organizationId: actor.organizationId })
+  }
+
+  async adjustStock(
+    actor: AuthRequest['user'],
+    materialId: string,
+    adjustment: number,
+    idempotencyKey: string,
+  ) {
+    if (!actor) throw new Error('UNAUTHORIZED')
+    if (!mongoose.isValidObjectId(materialId)) throw new Error('NOT_FOUND')
+    if (!Number.isFinite(adjustment)) throw new Error('INVALID_ADJUSTMENT')
+
+    const filter: Record<string, unknown> = {
+      _id: materialId,
+      ...scope(actor),
+    }
+    if (adjustment < 0) {
+      filter.$expr = {
+        $gte: [
+          { $subtract: ['$quantity', '$reserved'] },
+          Math.abs(adjustment),
+        ],
+      }
+    }
+    if (!actor.organizationId) throw new Error('ORGANIZATION_REQUIRED')
+    try {
+      await StockMovement.create({
+        organizationId: actor.organizationId,
+        materialId,
+        actorId: actor.id,
+        type: adjustment < 0 ? 'CONSUMPTION' : 'ADJUSTMENT',
+        quantity: adjustment,
+        idempotencyKey,
+      })
+    } catch (error) {
+      if (error instanceof mongoose.mongo.MongoServerError && error.code === 11000) {
+        throw new Error('DUPLICATE_MOVEMENT', { cause: error })
+      }
+      throw error
+    }
+    const material = await Material.findOneAndUpdate(
+      filter,
+      { $inc: { quantity: adjustment } },
+      { new: true },
+    )
+    if (!material) {
+      await StockMovement.deleteOne({
+        organizationId: actor.organizationId,
+        idempotencyKey,
+      })
+      throw new Error('INSUFFICIENT_STOCK')
+    }
+    return material
+  }
+
+  async requestMaterial(
+    actor: AuthRequest['user'],
+    input: {
+      projectId: string
+      materialId: string
+      quantity: number
+      idempotencyKey: string
+    },
+  ) {
+    if (!actor?.organizationId) throw new Error('ORGANIZATION_REQUIRED')
+    const project = await Project.findOne({
+      _id: input.projectId,
+      organizationId: actor.organizationId,
+    })
+    if (!project) throw new Error('PROJECT_NOT_FOUND')
+
+    const material = await Material.findOne({
+      _id: input.materialId,
+      organizationId: actor.organizationId,
+    })
+    if (!material) throw new Error('MATERIAL_NOT_FOUND')
+
+    try {
+      return await MaterialRequest.create({
+        organizationId: actor.organizationId,
+        projectId: input.projectId,
+        engineerId: actor.id,
+        materialId: input.materialId,
+        quantity: input.quantity,
+        idempotencyKey: input.idempotencyKey,
+      })
+    } catch (error) {
+      if (error instanceof mongoose.mongo.MongoServerError && error.code === 11000) {
+        throw new Error('DUPLICATE_REQUEST', { cause: error })
+      }
+      throw error
+    }
+  }
+
+  async reserveInventoryAtomically(
+    materialId: string,
+    organizationId: string,
+    quantity: number,
+  ) {
+    return Material.findOneAndUpdate(
+      {
+        _id: materialId,
+        organizationId,
+        $expr: { $gte: [{ $subtract: ['$quantity', '$reserved'] }, quantity] },
+      },
+      { $inc: { reserved: quantity } },
+      { new: true },
+    )
+  }
+
+  async reviewMaterialRequest(
+    actor: AuthRequest['user'],
+    requestId: string,
+    decision: 'APPROVED' | 'REJECTED',
+    comment = '',
+  ) {
+    if (!mongoose.isValidObjectId(requestId)) throw new Error('NOT_FOUND')
+    const request = await MaterialRequest.findOne({
+      _id: requestId,
+      ...scope(actor),
+      status: 'PENDING',
+    })
+    if (!request) throw new Error('NOT_FOUND')
+
+    if (decision === 'APPROVED') {
+      const material = await this.reserveInventoryAtomically(
+        request.materialId.toString(),
+        request.organizationId.toString(),
+        request.quantity,
+      )
+      if (!material) throw new Error('INSUFFICIENT_STOCK')
+    }
+
+    request.status = decision
+    request.approvalHistory.push({
+      reviewerId: new mongoose.Types.ObjectId(actor?.id),
+      decision,
+      comment,
+      reviewedAt: new Date(),
+    })
+    await request.save()
+    await notificationService.createActivity(
+      actor?.id ?? '',
+      request.organizationId.toString(),
+      `MATERIAL_REQUEST_${decision}`,
+      'MaterialRequest',
+      request.id,
+      { decision },
+    )
+    await notificationService.createNotification({
+      organizationId: request.organizationId.toString(),
+      recipientId: request.engineerId.toString(),
+      type: 'APPROVAL',
+      title: `Material request ${decision.toLowerCase()}`,
+      message: `Your material request was ${decision.toLowerCase()}`,
+      resourceType: 'MaterialRequest',
+      resourceId: request.id,
+    })
+    return request
+  }
+}
+
+export const inventoryService = new InventoryService()
