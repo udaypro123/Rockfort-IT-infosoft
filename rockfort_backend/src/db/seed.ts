@@ -1,15 +1,20 @@
 import bcrypt from 'bcryptjs'
+import { mkdir, writeFile } from 'fs/promises'
 import mongoose from 'mongoose'
+import path from 'path'
 import { env } from '../config/env.js'
 import { Organization } from '../models/organization.model.js'
 import { User } from '../models/user.model.js'
 import { Project } from '../models/project.model.js'
 import { Task } from '../models/task.model.js'
 import { Contractor } from '../models/contractor.model.js'
+import { ProjectDocument } from '../models/document.model.js'
 import { Material } from '../models/inventory.model.js'
 import { MaterialRequest } from '../models/material-request.model.js'
 import { StockMovement } from '../models/stock-movement.model.js'
 import { Expense } from '../models/expense.model.js'
+import { ActivityLog } from '../models/activity-log.model.js'
+import { Notification } from '../models/notification.model.js'
 
 async function seed() {
   if (env.NODE_ENV === 'production') {
@@ -24,6 +29,9 @@ async function seed() {
     StockMovement.deleteMany({}),
     Expense.deleteMany({}),
     MaterialRequest.deleteMany({}),
+    ActivityLog.deleteMany({}),
+    Notification.deleteMany({}),
+    ProjectDocument.deleteMany({}),
     Task.deleteMany({}),
     Contractor.deleteMany({}),
     Material.deleteMany({}),
@@ -86,7 +94,6 @@ async function seed() {
     }
   }
   const createdUsers = await User.insertMany(users)
-  const superAdmin = createdUsers.find((user) => user.role === 'SUPER_ADMIN')
   const usersByOrganization = new Map<string, typeof createdUsers>()
   for (const organization of organizations) {
     usersByOrganization.set(
@@ -172,6 +179,7 @@ async function seed() {
     )
     const invoiceStatus = ['SUBMITTED', 'APPROVED', 'PAID', 'REJECTED'][contractorIndex % 4]
     const invoiceIsReviewed = ['APPROVED', 'PAID', 'REJECTED'].includes(invoiceStatus)
+    const finalProgress = 15 + (contractorIndex * 7) % 80
     contractorProfiles.push({
       organizationId: organization.id,
       userId: contractorUser.id,
@@ -181,13 +189,29 @@ async function seed() {
       agreedCosts: [{ projectId: assignedProject.id, amount: 50000 + contractorIndex * 1000 }],
       assignedProjects: [assignedProject.id],
       workAssignments: ['Foundation', 'Structural work'],
-      progress: [{
-        projectId: assignedProject.id,
-        percentComplete: 15 + (contractorIndex * 7) % 80,
-        note: ['Foundation completed', 'Materials delivered', 'Structural work ongoing'][contractorIndex % 3],
-        createdAt: new Date(2026, 10, 20 + (contractorIndex % 8)),
-        updatedAt: new Date(2026, 10, 20 + (contractorIndex % 8)),
-      }],
+      progress: [
+        {
+          projectId: assignedProject.id,
+          percentComplete: Math.max(5, finalProgress - 18),
+          note: 'Site preparation and safety checks completed.',
+          createdAt: new Date(2026, 10, 18 + (contractorIndex % 5)),
+          updatedAt: new Date(2026, 10, 18 + (contractorIndex % 5)),
+        },
+        {
+          projectId: assignedProject.id,
+          percentComplete: Math.max(10, finalProgress - 8),
+          note: 'Foundation work and material checks are progressing.',
+          createdAt: new Date(2026, 10, 25 + (contractorIndex % 5)),
+          updatedAt: new Date(2026, 10, 25 + (contractorIndex % 5)),
+        },
+        {
+          projectId: assignedProject.id,
+          percentComplete: finalProgress,
+          note: ['Foundation completed', 'Materials delivered', 'Structural work ongoing'][contractorIndex % 3],
+          createdAt: new Date(2026, 11, 1 + (contractorIndex % 6)),
+          updatedAt: new Date(2026, 11, 1 + (contractorIndex % 6)),
+        },
+      ],
       invoices: [{
         projectId: assignedProject.id,
         amount: 12000 + contractorIndex * 750,
@@ -204,9 +228,20 @@ async function seed() {
     } as never)
   }
   const createdContractors = await Contractor.insertMany(contractorProfiles)
-  void superAdmin
 
   const tasks: mongoose.InferSchemaType<typeof Task.schema>[] = []
+  const workActivities = [
+    'Survey and mark site boundaries',
+    'Excavate foundation trenches',
+    'Install foundation reinforcement',
+    'Pour and cure concrete foundation',
+    'Inspect foundation levels',
+    'Erect structural columns',
+    'Install floor beams and slabs',
+    'Complete masonry wall sections',
+    'Coordinate electrical conduit rough-in',
+    'Verify site safety and housekeeping',
+  ]
   for (let taskIndex = 0; taskIndex < 100; taskIndex++) {
     const project = createdProjects[taskIndex % createdProjects.length]
     const organizationUsers = usersByOrganization.get(project.organizationId.toString()) ?? []
@@ -214,28 +249,187 @@ async function seed() {
       (user) => user.role === 'SITE_ENGINEER',
     )
     const engineer = engineers[Math.floor(taskIndex / createdProjects.length) % engineers.length]
-    const projectContractor = createdContractors.find((contractor) =>
-      contractor.assignedProjects.some((id: { toString(): string }) => id.toString() === project.id),
-    )
-    const contractorUserId = projectContractor?.userId.toString()
-    const assigneeId = taskIndex % 3 === 0 && contractorUserId
-      ? contractorUserId
-      : engineer.id
     tasks.push({
       organizationId: project.organizationId,
       projectId: project.id,
-      title: `Construction Task ${taskIndex + 1}`,
-      description: `Seeded task ${taskIndex + 1} for ${project.name}`,
+      title: `${workActivities[taskIndex % workActivities.length]} - ${project.name}`,
+      description: `Complete and record ${workActivities[taskIndex % workActivities.length].toLowerCase()} at ${project.location}.`,
       priority: ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'][taskIndex % 4],
-      deadline: new Date(2026, 8, 1 + (taskIndex % 28)),
-      assignees: [assigneeId],
+      deadline: new Date(2026, 11, 8 + (taskIndex % 28)),
+      assignees: [engineer.id],
       dependencies: [],
       status: ['TODO', 'IN_PROGRESS', 'REVIEW', 'DONE'][taskIndex % 4],
       comments: [],
       attachments: [],
     } as never)
   }
-  await Task.insertMany(tasks)
+  const contractorTasks: mongoose.InferSchemaType<typeof Task.schema>[] = createdContractors.map(
+    (contractor, contractorIndex) => {
+      const projectId = contractor.assignedProjects[0]
+      const project = createdProjects.find((item) => item.id === projectId?.toString())
+      return {
+        organizationId: contractor.organizationId,
+        projectId,
+        title: `${contractor.workAssignments[contractorIndex % contractor.workAssignments.length]} work checkpoint ${contractorIndex + 1}`,
+        description: `Submit a site update for ${contractor.companyName}'s assigned work on ${project?.name ?? 'the assigned project'}.`,
+        priority: ['MEDIUM', 'HIGH', 'CRITICAL'][contractorIndex % 3],
+        deadline: new Date(2026, 11, 10 + (contractorIndex % 15)),
+        assignees: [contractor.userId],
+        dependencies: [],
+        status: ['TODO', 'IN_PROGRESS', 'REVIEW', 'DONE'][contractorIndex % 4],
+        comments: [],
+        attachments: [],
+      } as never
+    },
+  )
+  const createdTasks = await Task.insertMany([...tasks, ...contractorTasks])
+
+  await mkdir(path.resolve(env.UPLOAD_DIRECTORY), { recursive: true })
+  const documentRecords: mongoose.InferSchemaType<typeof ProjectDocument.schema>[] = []
+  for (const [projectIndex, project] of createdProjects.entries()) {
+    const organizationUsers = usersByOrganization.get(project.organizationId.toString()) ?? []
+    const uploader = organizationUsers.find(
+      (user) => user.role === 'PROJECT_MANAGER'
+        && project.team.some((id: mongoose.Types.ObjectId) => id.toString() === user.id),
+    ) ?? organizationUsers.find((user) => user.role === 'ORGANIZATION_ADMIN')
+    if (!uploader) continue
+
+    const demoFiles = [
+      {
+        suffix: 'site-progress-report',
+        name: `${project.name} Site Progress Report`,
+        category: 'REPORT',
+        content: [
+          'Rockfort Construction - Site Progress Report',
+          `Project: ${project.name}`,
+          `Location: ${project.location}`,
+          'Update: Site preparation, foundation work, and safety checks are recorded for this project.',
+          'This sample report is seeded for the project workspace.',
+        ].join('\n'),
+      },
+      {
+        suffix: 'work-scope',
+        name: `${project.name} Work Scope`,
+        category: 'CONTRACT',
+        content: [
+          'Rockfort Construction - Work Scope',
+          `Project: ${project.name}`,
+          `Location: ${project.location}`,
+          'Scope: Foundation and structural work, material coordination, and site safety.',
+          'This sample work scope is seeded for the project workspace.',
+        ].join('\n'),
+      },
+    ]
+
+    for (const demoFile of demoFiles) {
+      const storedName = `rockfort-demo-project-${projectIndex + 1}-${demoFile.suffix}.txt`
+      await writeFile(path.resolve(env.UPLOAD_DIRECTORY, storedName), demoFile.content, 'utf8')
+      documentRecords.push({
+        organizationId: project.organizationId,
+        projectId: project.id,
+        uploadedBy: uploader.id,
+        name: demoFile.name,
+        originalName: storedName,
+        category: demoFile.category,
+        mimeType: 'text/plain',
+        size: Buffer.byteLength(demoFile.content),
+        storedName,
+      } as never)
+    }
+  }
+  const createdDocuments = await ProjectDocument.insertMany(documentRecords)
+  await ActivityLog.insertMany([
+    ...createdDocuments.map((document) => ({
+      organizationId: document.organizationId,
+      actorId: document.uploadedBy,
+      action: 'DOCUMENT_UPLOADED',
+      resourceType: 'Document',
+      resourceId: document.id,
+      details: { projectId: document.projectId, name: document.name },
+    })),
+    ...createdTasks.slice(tasks.length).map((task) => ({
+      organizationId: task.organizationId,
+      actorId: task.assignees[0],
+      action: 'CONTRACTOR_WORK_REPORTED',
+      resourceType: 'Task',
+      resourceId: task._id,
+      details: { projectId: task.projectId, title: task.title },
+    })),
+  ])
+
+  type SeedNotification = {
+    organizationId: mongoose.Types.ObjectId
+    recipientId: mongoose.Types.ObjectId
+    type: 'ASSIGNMENT' | 'PROJECT_UPDATE' | 'DOCUMENT'
+    title: string
+    message: string
+    resourceType: 'Task' | 'Document'
+    resourceId: mongoose.Types.ObjectId
+    readAt: Date | null
+    createdAt: Date
+    updatedAt: Date
+  }
+  const notificationRecords: SeedNotification[] = []
+  for (const [recipientIndex, recipient] of createdUsers.entries()) {
+    const organizationProjects = recipient.organizationId
+      ? createdProjects.filter(
+          (project) => project.organizationId.toString() === recipient.organizationId?.toString(),
+        )
+      : createdProjects
+    const assignedTask = createdTasks.find((task) =>
+      task.assignees.some((id: mongoose.Types.ObjectId) => id.toString() === recipient.id),
+    )
+    const managedProject = createdProjects.find((project) =>
+      project.team.some((id: mongoose.Types.ObjectId) => id.toString() === recipient.id),
+    )
+    const project = (assignedTask && createdProjects.find(
+      (item) => item.id === assignedTask.projectId.toString(),
+    )) ?? managedProject ?? organizationProjects[recipientIndex % organizationProjects.length]
+    if (!project) return []
+
+    const projectTask = assignedTask?.projectId.toString() === project.id
+      ? assignedTask
+      : createdTasks.find((task) => task.projectId.toString() === project.id)
+    const document = createdDocuments.find(
+      (item) => item.projectId.toString() === project.id,
+    )
+    if (!projectTask || !document) continue
+
+    const createdAt = new Date(2026, 11, 1 + (recipientIndex % 6))
+    const isAssigned = projectTask.assignees.some(
+      (id: mongoose.Types.ObjectId) => id.toString() === recipient.id,
+    )
+    const organizationId = project.organizationId
+    notificationRecords.push(
+      {
+        organizationId,
+        recipientId: recipient._id,
+        type: isAssigned ? 'ASSIGNMENT' : 'PROJECT_UPDATE',
+        title: isAssigned ? 'Work task assigned' : 'Project work update',
+        message: isAssigned
+          ? `You are assigned to ${projectTask.title}.`
+          : `${project.name} has an updated construction task: ${projectTask.title}.`,
+        resourceType: 'Task',
+        resourceId: projectTask._id,
+        readAt: recipientIndex % 2 === 0 ? createdAt : null,
+        createdAt,
+        updatedAt: createdAt,
+      },
+      {
+        organizationId,
+        recipientId: recipient._id,
+        type: 'DOCUMENT',
+        title: 'Project document available',
+        message: `${document.name} is available for ${project.name}.`,
+        resourceType: 'Document',
+        resourceId: document._id,
+        readAt: recipientIndex % 3 === 0 ? createdAt : null,
+        createdAt,
+        updatedAt: createdAt,
+      },
+    )
+  }
+  await Notification.insertMany(notificationRecords)
 
   const materials: mongoose.InferSchemaType<typeof Material.schema>[] = []
   for (let materialIndex = 0; materialIndex < 50; materialIndex++) {
@@ -328,8 +522,10 @@ async function seed() {
   console.log(`Organizations: ${organizations.length}`)
   console.log(`Users: ${createdUsers.length}`)
   console.log(`Projects: ${createdProjects.length}`)
-  console.log(`Tasks: 100`)
+  console.log(`Tasks: ${createdTasks.length}`)
   console.log(`Contractors: ${createdContractors.length}`)
+  console.log(`Documents: ${createdDocuments.length}`)
+  console.log(`Notifications: ${notificationRecords.length}`)
   console.log(`Materials: ${createdMaterials.length}`)
   console.log(`Approval requests: ${approvalRequests.length}`)
   await mongoose.disconnect()

@@ -55,7 +55,7 @@ Request flow: Browser → React application → Express route/controller → dom
 - Project document upload, listing, download, and deletion
 - Notifications, activity log, and Socket.IO updates
 - Pagination and search on supported collection endpoints
-- Seeded local demo dataset
+- Role-based local demo data with tasks, notifications, project documents, and contractor progress histories
 
 ## 5. Installation Instructions
 

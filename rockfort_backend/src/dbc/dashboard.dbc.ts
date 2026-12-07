@@ -18,6 +18,11 @@ type DashboardPhase = {
   milestones: DashboardMilestone[]
 }
 
+type ContractorProgressSnapshot = {
+  percentComplete: number
+  updatedAt: Date
+}
+
 export class DashboardService {
   async getDashboard(actor: AuthRequest['user'], projectId?: string) {
     if (!actor) throw new Error('UNAUTHORIZED')
@@ -71,7 +76,15 @@ export class DashboardService {
       (total, contractor) => total + contractor.invoices.filter((invoice: { status: string }) => invoice.status === 'SUBMITTED').length,
       0,
     )
-    const progressEntries = contractorRecords.flatMap((contractor) => contractor.progress)
+    const progressEntries = contractorRecords.flatMap((contractor: {
+      progress: ContractorProgressSnapshot[]
+    }) =>
+      contractor.progress.length
+        ? [contractor.progress.reduce((latest, entry) =>
+            entry.updatedAt.getTime() > latest.updatedAt.getTime() ? entry : latest,
+          )]
+        : [],
+    )
     const contractorProgress = progressEntries.length
       ? Math.round(progressEntries.reduce((total, entry) => total + entry.percentComplete, 0) / progressEntries.length)
       : 0
